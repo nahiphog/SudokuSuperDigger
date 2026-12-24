@@ -4,7 +4,13 @@ import { clueCount, stringToPuzzle, verifyVariant } from "../js/variant.js";
 const variant = process.argv[2] || "diagonal";
 const ms = Number(process.argv[3] || 20000);
 const file =
-  variant === "diagonal" ? "search_diag.wasm" : variant === "queen" ? "search_queen.wasm" : "search_anti.wasm";
+  variant === "diagonal"
+    ? "search_diag.wasm"
+    : variant === "queen"
+      ? "search_queen.wasm"
+      : variant === "dutch"
+        ? "search_dutch.wasm"
+        : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const t0 = Date.now();
 const chain = [];
@@ -22,7 +28,9 @@ let instance;
       if (!check.ok || clueCount(puzzle) !== clues) {
         throw new Error(`${variant} breakthrough failed uniqueness: ${text}`);
       }
-      chain.push({ clues, elapsedMs: Date.now() - t0, puzzle: text });
+      if (!chain.length || clues < chain[chain.length - 1].clues) {
+        chain.push({ clues, elapsedMs: Date.now() - t0, puzzle: text });
+      }
       console.log(`${variant} ${clues} at ${((Date.now() - t0) / 1000).toFixed(2)}s ${text}`);
     },
   },

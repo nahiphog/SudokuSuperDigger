@@ -76,6 +76,14 @@ const copy = {
     rules:
       "Normal Sudoku rules apply. Also, 9s cannot see each other along any diagonal: no two cells containing 9 satisfy |row difference| = |column difference|.",
   },
+  dutch: {
+    eyebrow: "Dutch flatmates 9×9",
+    title: "Dutch flatmates search",
+    lede:
+      "Search for a Dutch flatmates Sudoku with as few givens as possible. Every 5 has a 1 directly above it, a 9 directly below it, or both. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Every 5 in the grid has a 1 directly above it, a 9 directly below it, or both. A 5 in the top row must have a 9 directly below it, and a 5 in the bottom row must have a 1 directly above it.",
+  },
 };
 
 function workerCount() {

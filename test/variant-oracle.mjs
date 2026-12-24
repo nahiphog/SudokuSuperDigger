@@ -41,4 +41,30 @@ const queenEmpty = verifyVariant("queen", empty);
 console.log("queen empty solutions capped", queenEmpty.solutions, "complete", queenEmpty.complete);
 if (queenEmpty.solutions < 2 || !queenEmpty.complete) throw new Error("empty queen board should have multiple solutions");
 
+const dutchSolution = stringToPuzzle(
+  "413978562856412973279365814342189756761523498985746231698251347134897625527634189"
+);
+const dutchPuzzle = stringToPuzzle(
+  "..39.........1....2..3..8...4...9....61...49....7...3...8..1..7....9.........41.."
+);
+if (!solutionFits("dutch", dutchPuzzle, dutchSolution)) {
+  throw new Error("example Dutch flatmates solution does not fit the puzzle and rule");
+}
+const dutch = verifyVariant("dutch", dutchPuzzle);
+console.log("dutch example", dutch.clues, dutch.solutions, dutch.ok);
+if (dutch.clues !== 20) throw new Error("Dutch flatmates sample should have 20 clues");
+if (!dutch.ok || dutch.solutions !== 1) throw new Error("Dutch flatmates sample should be unique");
+
+const broken = dutchSolution.slice();
+broken[6] = 4;
+if (solutionFits("dutch", dutchPuzzle, broken)) {
+  throw new Error("a grid that breaks the Dutch flatmates rule must be rejected");
+}
+
+const dutchEmpty = verifyVariant("dutch", empty);
+console.log("dutch empty solutions capped", dutchEmpty.solutions, "complete", dutchEmpty.complete);
+if (dutchEmpty.solutions < 2 || !dutchEmpty.complete) {
+  throw new Error("empty Dutch flatmates board should have multiple solutions");
+}
+
 console.log("variant oracle passed");

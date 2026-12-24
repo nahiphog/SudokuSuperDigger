@@ -239,12 +239,52 @@ function queenProp(s) {
   return true;
 }
 
-function propagate(s, units, anti, queen) {
+// Dutch flatmates: every 5 has a 1 directly above it, a 9 directly below it, or both.
+// A 5 in the top row needs a 9 below. A 5 in the bottom row needs a 1 above.
+function flatCanBe(s, cell, digit) {
+  if (cell < 0 || cell > 80) return false;
+  if (s.val[cell]) return s.val[cell] === digit;
+  return (s.cand[cell] & (1 << (digit - 1))) !== 0;
+}
+
+function flatFivePossible(s, i) {
+  const above = i >= 9 ? i - 9 : -1;
+  const below = i < 72 ? i + 9 : -1;
+  return flatCanBe(s, above, 1) || flatCanBe(s, below, 9);
+}
+
+function dutchProp(s) {
+  const five = 1 << 4;
+  const one = 1;
+  const nine = 1 << 8;
+  for (let i = 0; i < 81; i++) {
+    if (s.val[i] || (s.cand[i] & five) === 0) continue;
+    if (flatFivePossible(s, i)) continue;
+    if (!narrow(s, i, s.cand[i] & ~five)) return false;
+  }
+  for (let i = 0; i < 81; i++) {
+    if (s.val[i] !== 5) continue;
+    const above = i >= 9 ? i - 9 : -1;
+    const below = i < 72 ? i + 9 : -1;
+    const aboveOk = flatCanBe(s, above, 1);
+    const belowOk = flatCanBe(s, below, 9);
+    if (!aboveOk && !belowOk) return false;
+    if (!aboveOk) {
+      if (below < 0 || !assignCell(s, below, nine)) return false;
+    } else if (!belowOk) {
+      if (above < 0 || !assignCell(s, above, one)) return false;
+    }
+  }
+  return true;
+}
+
+function propagate(s, units, anti, queen, dutch) {
   for (;;) {
     const beforeSolved = s.solved;
     const before = s.cand.slice();
     if (anti && !antiProp(s)) return false;
     if (queen && !queenProp(s)) return false;
+    if (dutch && !dutchProp(s)) return false;
     let changed = 0;
     for (const unit of units) {
       let once = 0;
@@ -272,7 +312,7 @@ function propagate(s, units, anti, queen) {
         }
       }
     }
-    if (anti || queen) {
+    if (anti || queen || dutch) {
       if (s.solved === beforeSolved && equalCand(before, s.cand)) return true;
     } else if (!changed || s.solved === 81) {
       return true;
@@ -301,9 +341,9 @@ function chooseCell(s) {
   return best;
 }
 
-function countRec(s, units, anti, queen, limit) {
+function countRec(s, units, anti, queen, dutch, limit) {
   const mark = s.mark();
-  if (!propagate(s, units, anti, queen)) {
+  if (!propagate(s, units, anti, queen, dutch)) {
     s.undo(mark);
     return 0;
   }
@@ -319,7 +359,7 @@ function countRec(s, units, anti, queen, limit) {
     m &= m - 1;
     const branch = s.mark();
     if (assignCell(s, best, bit)) {
-      cnt += countRec(s, units, anti, queen, limit - cnt);
+      cnt += countRec(s, units, anti, queen, dutch, limit - cnt);
       if (cnt >= limit) {
         s.undo(branch);
         s.undo(mark);
@@ -340,8 +380,8 @@ function initState(s, puzzle) {
   return true;
 }
 
-function findOne(s, units, anti, queen, out) {
-  if (!propagate(s, units, anti, queen)) return false;
+function findOne(s, units, anti, queen, dutch, out) {
+  if (!propagate(s, units, anti, queen, dutch)) return false;
   if (s.solved === 81) {
     out.set(s.val);
     return true;
@@ -352,7 +392,7 @@ function findOne(s, units, anti, queen, out) {
     const bit = m & -m;
     m &= m - 1;
     const branch = s.mark();
-    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, out)) {
+    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, dutch, out)) {
       s.undo(branch);
       return true;
     }
@@ -394,6 +434,17 @@ function diagonalOk(grid) {
       seen |= bit;
     }
     if (POP[seen] !== 9) return false;
+  }
+  return true;
+}
+
+function dutchOk(grid) {
+  for (let i = 0; i < 81; i++) {
+    if (grid[i] !== 5) continue;
+    const r = (i / 9) | 0;
+    const above = r > 0 && grid[i - 9] === 1;
+    const below = r < 8 && grid[i + 9] === 9;
+    if (!above && !below) return false;
   }
   return true;
 }
@@ -441,6 +492,7 @@ export function solutionFits(variant, puzzle, solution) {
   if (variant === "diagonal" && !diagonalOk(solution)) return false;
   if (variant === "anti" && !antiOk(solution)) return false;
   if (variant === "queen" && !queenOk(solution)) return false;
+  if (variant === "dutch" && !dutchOk(solution)) return false;
   for (let i = 0; i < 81; i++) {
     if (puzzle[i] && puzzle[i] !== solution[i]) return false;
   }
@@ -451,6 +503,7 @@ export function verifyVariant(variant, puzzle) {
   const diagonal = variant === "diagonal";
   const anti = variant === "anti";
   const queen = variant === "queen";
+  const dutch = variant === "dutch";
   const peers = diagonal ? DIAG_PEERS : ANTI_PEERS;
   const units = diagonal ? DIAG_UNITS : ANTI_UNITS;
   const state = new State(peers);
@@ -458,13 +511,13 @@ export function verifyVariant(variant, puzzle) {
   if (!initState(state, puzzle)) {
     return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
   }
-  const solutions = countRec(state, units, anti, queen, 2);
+  const solutions = countRec(state, units, anti, queen, dutch, 2);
   let solution = null;
   if (solutions === 1) {
     solution = new Uint8Array(81);
     state.clear();
     initState(state, puzzle);
-    if (!findOne(state, units, anti, queen, solution) || !solutionFits(variant, puzzle, solution)) {
+    if (!findOne(state, units, anti, queen, dutch, solution) || !solutionFits(variant, puzzle, solution)) {
       return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
     }
   }
