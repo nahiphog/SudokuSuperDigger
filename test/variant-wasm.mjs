@@ -3,7 +3,8 @@ import { clueCount, stringToPuzzle, verifyVariant } from "../js/variant.js";
 
 const variant = process.argv[2] || "diagonal";
 const ms = Number(process.argv[3] || 20000);
-const file = variant === "diagonal" ? "search_diag.wasm" : "search_anti.wasm";
+const file =
+  variant === "diagonal" ? "search_diag.wasm" : variant === "queen" ? "search_queen.wasm" : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const t0 = Date.now();
 const chain = [];

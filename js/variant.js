@@ -43,6 +43,27 @@ function peersFor(diagonal) {
 const DIAG_PEERS = peersFor(true);
 const ANTI_PEERS = peersFor(false);
 
+// Queen seeing rule. Change queenSees() if the constraint is clarified.
+// Current reading: two cells see each other when they share any diagonal line,
+// that is |r1-r2| == |c1-c2| for distinct cells. Only the digit 9 is constrained.
+const QUEEN_DIGIT = 9;
+
+function queenSees(a, b) {
+  if (a === b) return false;
+  const r1 = (a / 9) | 0;
+  const c1 = a % 9;
+  const r2 = (b / 9) | 0;
+  const c2 = b % 9;
+  return Math.abs(r1 - r2) === Math.abs(c1 - c2);
+}
+
+const QUEEN_PEERS = [];
+for (let i = 0; i < 81; i++) {
+  const list = [];
+  for (let j = 0; j < 81; j++) if (queenSees(i, j)) list.push(j);
+  QUEEN_PEERS.push(list);
+}
+
 function unitsFor(diagonal) {
   const units = [];
   for (let u = 0; u < 9; u++) {
@@ -202,11 +223,28 @@ function antiProp(s) {
   return true;
 }
 
-function propagate(s, units, anti) {
+function queenProp(s) {
+  const nine = 1 << (QUEEN_DIGIT - 1);
+  for (let i = 0; i < 81; i++) {
+    if (s.val[i] !== QUEEN_DIGIT) continue;
+    const seen = QUEEN_PEERS[i];
+    for (let k = 0; k < seen.length; k++) {
+      const j = seen[k];
+      if (s.val[j] === QUEEN_DIGIT) return false;
+      if (!s.val[j] && s.cand[j] & nine) {
+        if (!narrow(s, j, s.cand[j] & ~nine)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function propagate(s, units, anti, queen) {
   for (;;) {
     const beforeSolved = s.solved;
     const before = s.cand.slice();
     if (anti && !antiProp(s)) return false;
+    if (queen && !queenProp(s)) return false;
     let changed = 0;
     for (const unit of units) {
       let once = 0;
@@ -234,7 +272,7 @@ function propagate(s, units, anti) {
         }
       }
     }
-    if (anti) {
+    if (anti || queen) {
       if (s.solved === beforeSolved && equalCand(before, s.cand)) return true;
     } else if (!changed || s.solved === 81) {
       return true;
@@ -263,9 +301,9 @@ function chooseCell(s) {
   return best;
 }
 
-function countRec(s, units, anti, limit) {
+function countRec(s, units, anti, queen, limit) {
   const mark = s.mark();
-  if (!propagate(s, units, anti)) {
+  if (!propagate(s, units, anti, queen)) {
     s.undo(mark);
     return 0;
   }
@@ -281,7 +319,7 @@ function countRec(s, units, anti, limit) {
     m &= m - 1;
     const branch = s.mark();
     if (assignCell(s, best, bit)) {
-      cnt += countRec(s, units, anti, limit - cnt);
+      cnt += countRec(s, units, anti, queen, limit - cnt);
       if (cnt >= limit) {
         s.undo(branch);
         s.undo(mark);
@@ -302,8 +340,8 @@ function initState(s, puzzle) {
   return true;
 }
 
-function findOne(s, units, anti, out) {
-  if (!propagate(s, units, anti)) return false;
+function findOne(s, units, anti, queen, out) {
+  if (!propagate(s, units, anti, queen)) return false;
   if (s.solved === 81) {
     out.set(s.val);
     return true;
@@ -314,7 +352,7 @@ function findOne(s, units, anti, out) {
     const bit = m & -m;
     m &= m - 1;
     const branch = s.mark();
-    if (assignCell(s, best, bit) && findOne(s, units, anti, out)) {
+    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, out)) {
       s.undo(branch);
       return true;
     }
@@ -360,6 +398,17 @@ function diagonalOk(grid) {
   return true;
 }
 
+function queenOk(grid) {
+  const spots = [];
+  for (let i = 0; i < 81; i++) if (grid[i] === QUEEN_DIGIT) spots.push(i);
+  for (let a = 0; a < spots.length; a++) {
+    for (let b = a + 1; b < spots.length; b++) {
+      if (queenSees(spots[a], spots[b])) return false;
+    }
+  }
+  return spots.length === 9;
+}
+
 function antiOk(grid) {
   for (const D of [DIAG, ANTI]) {
     const masks = [0, 0, 0];
@@ -391,6 +440,7 @@ export function solutionFits(variant, puzzle, solution) {
   if (!classicOk(solution)) return false;
   if (variant === "diagonal" && !diagonalOk(solution)) return false;
   if (variant === "anti" && !antiOk(solution)) return false;
+  if (variant === "queen" && !queenOk(solution)) return false;
   for (let i = 0; i < 81; i++) {
     if (puzzle[i] && puzzle[i] !== solution[i]) return false;
   }
@@ -400,6 +450,7 @@ export function solutionFits(variant, puzzle, solution) {
 export function verifyVariant(variant, puzzle) {
   const diagonal = variant === "diagonal";
   const anti = variant === "anti";
+  const queen = variant === "queen";
   const peers = diagonal ? DIAG_PEERS : ANTI_PEERS;
   const units = diagonal ? DIAG_UNITS : ANTI_UNITS;
   const state = new State(peers);
@@ -407,13 +458,13 @@ export function verifyVariant(variant, puzzle) {
   if (!initState(state, puzzle)) {
     return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
   }
-  const solutions = countRec(state, units, anti, 2);
+  const solutions = countRec(state, units, anti, queen, 2);
   let solution = null;
   if (solutions === 1) {
     solution = new Uint8Array(81);
     state.clear();
     initState(state, puzzle);
-    if (!findOne(state, units, anti, solution) || !solutionFits(variant, puzzle, solution)) {
+    if (!findOne(state, units, anti, queen, solution) || !solutionFits(variant, puzzle, solution)) {
       return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
     }
   }

@@ -1,0 +1,106 @@
+import { puzzleToString, verifyUnique } from "./solver.js";
+import { clueCount, verifyVariant } from "./variant.js";
+
+let stop = false;
+
+function post(msg) {
+  self.postMessage(msg);
+}
+
+function wasmFile(variant) {
+  if (variant === "diagonal") return "search_diag.wasm";
+  if (variant === "anti") return "search_anti.wasm";
+  if (variant === "queen") return "search_queen.wasm";
+  return "search17.wasm";
+}
+
+function checkPuzzle(variant, puzzle) {
+  if (variant === "classic") {
+    const result = verifyUnique(puzzle);
+    result.ok = Boolean(result.complete && result.unique && result.solution);
+    return result;
+  }
+  return verifyVariant(variant, puzzle);
+}
+
+async function loadWasm(variant, onBreakthrough) {
+  const url = new URL(`../wasm/${wasmFile(variant)}`, import.meta.url);
+  let instance;
+  const imports = {
+    env: {
+      host_now_ms: () => Date.now(),
+      host_should_stop: () => (stop ? 1 : 0),
+      host_progress: () => {},
+      host_breakthrough: (clues) => {
+        onBreakthrough(instance, clues);
+      },
+    },
+  };
+  try {
+    const result = await WebAssembly.instantiateStreaming(fetch(url), imports);
+    instance = result.instance;
+  } catch {
+    const bytes = await fetch(url).then((response) => {
+      if (!response.ok) throw new Error("Could not load the puzzle search");
+      return response.arrayBuffer();
+    });
+    const result = await WebAssembly.instantiate(bytes, imports);
+    instance = result.instance;
+  }
+  return instance;
+}
+
+function readGrid(instance, ptr) {
+  const mem = new Uint8Array(instance.exports.memory.buffer);
+  return mem.slice(ptr, ptr + 81);
+}
+
+async function search(variant, seed, tid) {
+  stop = false;
+  let instance;
+  let best = 81;
+  let lastSame = 0;
+  instance = await loadWasm(variant, (inst, clues) => {
+    if (stop) return;
+    const puzzle = readGrid(inst, inst.exports.puzzle_ptr());
+    const text = puzzleToString(puzzle);
+    if (clues > best) return;
+    if (clues === best && Date.now() - lastSame < 2000) return;
+    let check;
+    try {
+      check = checkPuzzle(variant, puzzle);
+    } catch {
+      return;
+    }
+    if (!check.ok || clueCount(puzzle) !== clues || !check.solution) return;
+    if (clues < best) best = clues;
+    else lastSame = Date.now();
+    post({
+      type: "puzzle",
+      clues,
+      puzzle: text,
+      solution: puzzleToString(check.solution),
+    });
+  });
+
+  const value = BigInt(seed);
+  instance.exports.run_search(
+    Number(value & 0xffffffffn),
+    Number((value >> 32n) & 0xffffffffn),
+    tid
+  );
+  post({ type: "stopped", best: instance.exports.best_clues() });
+}
+
+self.onmessage = (event) => {
+  const msg = event.data || {};
+  if (msg.type === "cancel") {
+    stop = true;
+    return;
+  }
+  if (msg.type === "start") {
+    search(msg.variant, msg.seed, msg.stream).catch((err) => {
+      post({ type: "error", message: err && err.message ? err.message : String(err) });
+    });
+  }
+};

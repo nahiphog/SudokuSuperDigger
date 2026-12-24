@@ -1,9 +1,5 @@
-import {
-  clueCount,
-  puzzleToString,
-  stringToPuzzle,
-  verifySeventeen,
-} from "./solver.js";
+import { clueCount, puzzleToString, stringToPuzzle, verifyUnique } from "./solver.js";
+import { verifyVariant } from "./variant.js";
 import {
   copyGridImage,
   copyText,
@@ -12,24 +8,75 @@ import {
   renderSolutionGrid,
 } from "./board.js";
 
-const STORAGE_KEY = "seventeen.generators.v1";
-const generatorsEl = document.getElementById("generators");
-const template = document.getElementById("generator-template");
-const addButton = document.getElementById("add-button");
+const panel = {
+  start: document.getElementById("start-button"),
+  stop: document.getElementById("stop-button"),
+  progress: document.getElementById("progress"),
+  progressText: document.getElementById("progress-text"),
+  status: document.getElementById("status"),
+  chain: document.getElementById("breakthrough-chain"),
+  times: document.getElementById("breakthrough-times"),
+  result: document.getElementById("result"),
+  puzzleGrid: document.getElementById("puzzle-grid"),
+  solutionGrid: document.getElementById("solution-grid"),
+  clueCount: document.getElementById("clue-count"),
+  puzzleString: document.getElementById("puzzle-string"),
+  copyText: document.getElementById("copy-text-button"),
+  copyImage: document.getElementById("copy-image-button"),
+  verify: document.getElementById("verify"),
+  rules: document.getElementById("rules"),
+  title: document.getElementById("search-title"),
+  workers: [],
+  puzzle: null,
+  solution: null,
+};
 
-const cards = [];
-let busyCard = null;
+const chooser = document.getElementById("variant-chooser");
+const lede = document.getElementById("lede");
+const eyebrow = document.getElementById("eyebrow");
 
-function loadCount() {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1) return 1;
-  return Math.min(8, Math.floor(n));
-}
+let variant = "classic";
+let searching = false;
+let settled = true;
+let best = 81;
+let steps = [];
+let started = 0;
+let tick = 0;
+let lastSameAt = 0;
 
-function saveCount() {
-  localStorage.setItem(STORAGE_KEY, String(cards.length));
-}
+const copy = {
+  classic: {
+    eyebrow: "Classic 9×9",
+    title: "Classic search",
+    lede:
+      "Search for a classic Sudoku with as few givens as possible. The search keeps going until you press Stop, and every better puzzle is checked for a unique solution before it is shown.",
+    rules: "Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.",
+  },
+  diagonal: {
+    eyebrow: "Diagonal 9×9",
+    title: "Diagonal search",
+    lede:
+      "Search for a diagonal Sudoku with as few givens as possible. Digits may not repeat on either main diagonal. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules, plus no repeated digit on (R1C1, R2C2, …, R9C9) or (R1C9, R2C8, …, R9C1).",
+  },
+  anti: {
+    eyebrow: "Anti-diagonal 9×9",
+    title: "Anti-diagonal search",
+    lede:
+      "Search for an anti-diagonal Sudoku with as few givens as possible. Each marked diagonal uses exactly three digits, and each of its three triplets is a permutation of those same three digits. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules. Each marked diagonal uses exactly three digits, and each triplet — (R1C1, R2C2, R3C3), (R4C4, R5C5, R6C6), (R7C7, R8C8, R9C9), and the matching anti-diagonal triplets — is a permutation of those three digits.",
+  },
+  queen: {
+    eyebrow: "Queen 9×9",
+    title: "Queen search",
+    lede:
+      "Search for a Queen Sudoku with as few givens as possible. No two 9s share a diagonal. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules apply. Also, 9s cannot see each other along any diagonal: no two cells containing 9 satisfy |row difference| = |column difference|.",
+  },
+};
 
 function workerCount() {
   const n = navigator.hardwareConcurrency || 2;
@@ -42,217 +89,224 @@ function randomSeedString() {
   return ((BigInt(buf[0]) << 32n) | BigInt(buf[1])).toString();
 }
 
-function setBusy(card, busy) {
-  card.generate.disabled = busy;
-  card.cancel.hidden = !busy;
-  card.progress.hidden = !busy;
-  if (busy) card.status.textContent = "";
+function formatElapsed(ms) {
+  const seconds = ms / 1000;
+  if (seconds < 10) return `${seconds.toFixed(2)} s`;
+  return `${seconds.toFixed(1)} s`;
 }
 
-function updateProgress(card, stats, started) {
-  const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-  const best = stats.best < 81 ? `${stats.best} clues` : "starting";
-  card.progressText.textContent =
-    `Searching… ${elapsed}s · best so far ${best}` +
-    ` · ${stats.checked18} eighteen-clue puzzles checked`;
+function markDiagonals() {
+  return variant === "diagonal" || variant === "anti";
 }
 
-function showResult(card, puzzleStr, solutionStr, elapsedMs, check) {
+function verifyPuzzle(puzzle) {
+  if (variant === "classic") {
+    const result = verifyUnique(puzzle);
+    result.ok = Boolean(result.complete && result.unique && result.solution);
+    return result;
+  }
+  return verifyVariant(variant, puzzle);
+}
+
+function renderBreakthroughs() {
+  if (!steps.length) {
+    panel.chain.textContent = "";
+    panel.times.replaceChildren();
+    return;
+  }
+  panel.chain.textContent = steps.map((step) => String(step.clues)).join("→");
+  panel.times.replaceChildren();
+  for (const step of steps) {
+    const item = document.createElement("li");
+    item.textContent = `${step.clues} clues at ${formatElapsed(step.elapsedMs)}`;
+    panel.times.appendChild(item);
+  }
+}
+
+function showBoard(puzzleStr, check) {
   const puzzle = stringToPuzzle(puzzleStr);
-  const solution = stringToPuzzle(solutionStr);
-  card.puzzle = puzzle;
-  card.solution = solution;
-  renderPuzzleGrid(card.puzzleGrid, puzzle, false);
-  renderSolutionGrid(card.solutionGrid, puzzle, solution, false);
-  card.puzzleString.textContent = puzzleStr;
-  card.verify.textContent =
+  panel.puzzle = puzzle;
+  panel.solution = check.solution;
+  renderPuzzleGrid(panel.puzzleGrid, puzzle, markDiagonals());
+  renderSolutionGrid(panel.solutionGrid, puzzle, check.solution, markDiagonals());
+  panel.clueCount.textContent = `${check.clues} clues`;
+  panel.puzzleString.textContent = puzzleStr;
+  panel.verify.textContent =
     `Verified on this page: ${check.clues} givens, ${check.solutions} solution.`;
-  card.timing.textContent = `Found in ${(elapsedMs / 1000).toFixed(1)} seconds.`;
-  card.result.hidden = false;
-  card.status.textContent = "";
+  panel.result.hidden = false;
+  renderBreakthroughs();
 }
 
-function stopWorkers(card) {
-  for (const worker of card.workers) {
+function setSearching(on) {
+  searching = on;
+  panel.start.disabled = on;
+  panel.stop.disabled = !on;
+  panel.progress.hidden = !on;
+  for (const button of chooser.querySelectorAll("button")) button.disabled = on;
+  if (on) panel.status.textContent = "";
+}
+
+function stopWorkers() {
+  for (const worker of panel.workers) {
     worker.postMessage({ type: "cancel" });
     worker.terminate();
   }
-  card.workers = [];
+  panel.workers = [];
 }
 
-function finishSearch(card) {
-  stopWorkers(card);
-  setBusy(card, false);
-  if (busyCard === card) busyCard = null;
-  for (const other of cards) other.generate.disabled = false;
+function finishSearch(message) {
+  if (tick) {
+    clearInterval(tick);
+    tick = 0;
+  }
+  stopWorkers();
+  setSearching(false);
+  settled = true;
+  if (message) panel.status.textContent = message;
 }
 
-async function generate(card) {
-  if (busyCard) return;
-  busyCard = card;
-  for (const other of cards) other.generate.disabled = true;
-  setBusy(card, true);
-  card.result.hidden = true;
-  card.progressText.textContent = "Searching… starting workers";
+function updateProgress() {
+  const elapsed = formatElapsed(Date.now() - started);
+  const bestText = best < 81 ? `${best} clues` : "starting";
+  panel.progressText.textContent = `Searching… ${elapsed} · best so far ${bestText}`;
+}
 
-  const started = Date.now();
-  const n = workerCount();
-  const seed = randomSeedString();
-  const bestStats = { best: 81, checked18: 0, perWorker: [] };
-  let settled = false;
+function acceptPuzzle(msg) {
+  if (settled) return;
+  let puzzle;
+  try {
+    puzzle = stringToPuzzle(msg.puzzle);
+  } catch {
+    return;
+  }
+  const check = verifyPuzzle(puzzle);
+  const clues = clueCount(puzzle);
+  if (!check.ok || clues !== msg.clues || !check.solution) return;
+  if (
+    typeof msg.solution === "string" &&
+    msg.solution.length === 81 &&
+    puzzleToString(check.solution) !== msg.solution
+  ) {
+    return;
+  }
+  if (clues > best) return;
+  if (clues === best) {
+    if (panel.puzzleString.textContent === msg.puzzle) return;
+    if (Date.now() - lastSameAt < 2000) return;
+    lastSameAt = Date.now();
+    showBoard(msg.puzzle, check);
+    panel.status.textContent = `Still searching. Another puzzle with ${clues} clues.`;
+    return;
+  }
+  best = clues;
+  lastSameAt = Date.now();
+  steps.push({ clues, elapsedMs: Date.now() - started });
+  showBoard(msg.puzzle, check);
+  panel.status.textContent = "";
+  updateProgress();
+}
 
-  const tick = setInterval(() => {
-    if (!settled) updateProgress(card, bestStats, started);
-  }, 250);
+function startSearch() {
+  if (searching) return;
+  settled = false;
+  best = 81;
+  steps = [];
+  lastSameAt = 0;
+  started = Date.now();
+  panel.result.hidden = true;
+  panel.puzzle = null;
+  panel.solution = null;
+  panel.chain.textContent = "";
+  panel.times.replaceChildren();
+  setSearching(true);
+  panel.progressText.textContent = "Searching… starting workers";
+  tick = setInterval(updateProgress, 200);
 
   const fail = (message) => {
     if (settled) return;
-    settled = true;
-    clearInterval(tick);
-    finishSearch(card);
-    card.status.textContent = message;
+    finishSearch(message);
   };
 
   try {
+    const n = workerCount();
+    const seed = randomSeedString();
     for (let i = 0; i < n; i++) {
-      const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
-      card.workers.push(worker);
+      const worker = new Worker(new URL("./search-worker.js", import.meta.url), { type: "module" });
+      panel.workers.push(worker);
       worker.onmessage = (event) => {
         const msg = event.data || {};
         if (settled) return;
-        if (msg.type === "progress") {
-          if (msg.best < bestStats.best) bestStats.best = msg.best;
-          const prev = bestStats.perWorker[i] || 0;
-          if (msg.checked18 > prev) {
-            bestStats.checked18 += msg.checked18 - prev;
-            bestStats.perWorker[i] = msg.checked18;
-          }
-          updateProgress(card, bestStats, started);
+        if (msg.type === "puzzle") {
+          acceptPuzzle(msg);
           return;
         }
-        if (msg.type === "found") {
-          // Independent check on the page. A worker result is not shown
-          // unless this recount finds 17 clues and exactly one solution.
-          let puzzle;
-          try {
-            puzzle = stringToPuzzle(msg.puzzle);
-          } catch {
-            fail("The generator returned an unreadable puzzle.");
-            return;
-          }
-          const check = verifySeventeen(puzzle);
-          const solutionOk =
-            typeof msg.solution === "string" &&
-            msg.solution.length === 81 &&
-            check.solution &&
-            puzzleToString(check.solution) === msg.solution;
-          if (!check.ok || clueCount(puzzle) !== 17 || !solutionOk) {
-            fail("The page rejected a puzzle that was not a verified 17-clue unique Sudoku.");
-            return;
-          }
-          settled = true;
-          clearInterval(tick);
-          const elapsedMs = Date.now() - started;
-          finishSearch(card);
-          showResult(card, msg.puzzle, msg.solution, elapsedMs, check);
-          return;
-        }
-        if (msg.type === "error") {
-          fail(msg.message || "Search failed.");
-        }
+        if (msg.type === "error") fail(msg.message || "Search failed.");
       };
       worker.onerror = () => fail("A search worker failed to start.");
-      worker.postMessage({ type: "start", seed, stream: i + 1 });
+      worker.postMessage({ type: "start", variant, seed, stream: i + 1 });
     }
   } catch (err) {
     fail(err && err.message ? err.message : "Could not start the search.");
   }
-
-  card.cancel.onclick = () => {
-    if (settled) return;
-    settled = true;
-    clearInterval(tick);
-    finishSearch(card);
-    card.status.textContent = "Search cancelled.";
-  };
 }
 
-function renumber() {
-  cards.forEach((card, index) => {
-    card.title.textContent = cards.length === 1 ? "Generator" : `Generator ${index + 1}`;
-    card.remove.hidden = cards.length === 1;
-  });
+function showVariant(next) {
+  if (searching) return;
+  variant = next;
+  eyebrow.textContent = copy[variant].eyebrow;
+  lede.textContent = copy[variant].lede;
+  panel.title.textContent = copy[variant].title;
+  panel.rules.textContent = copy[variant].rules;
+  panel.result.hidden = true;
+  panel.puzzle = null;
+  panel.solution = null;
+  panel.chain.textContent = "";
+  panel.times.replaceChildren();
+  panel.status.textContent = "";
+  for (const button of chooser.querySelectorAll("button")) {
+    const on = button.dataset.variant === variant;
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.classList.toggle("is-active", on);
+  }
 }
 
-function addGenerator() {
-  const node = template.content.firstElementChild.cloneNode(true);
-  generatorsEl.appendChild(node);
-  const card = {
-    root: node,
-    title: node.querySelector(".card-title"),
-    remove: node.querySelector(".remove-button"),
-    generate: node.querySelector(".generate-button"),
-    cancel: node.querySelector(".cancel-button"),
-    progress: node.querySelector(".progress"),
-    progressText: node.querySelector(".progress-text"),
-    status: node.querySelector(".status"),
-    result: node.querySelector(".result"),
-    puzzleGrid: node.querySelector(".puzzle-grid"),
-    solutionGrid: node.querySelector(".solution-grid"),
-    puzzleString: node.querySelector(".puzzle-string"),
-    copyText: node.querySelector(".copy-text-button"),
-    copyImage: node.querySelector(".copy-image-button"),
-    verify: node.querySelector(".verify"),
-    timing: node.querySelector(".timing"),
-    workers: [],
-    puzzle: null,
-    solution: null,
-  };
-  card.generate.addEventListener("click", () => generate(card));
-  card.remove.addEventListener("click", () => {
-    if (busyCard === card) return;
-    if (cards.length === 1) return;
-    const index = cards.indexOf(card);
-    cards.splice(index, 1);
-    card.root.remove();
-    saveCount();
-    renumber();
-  });
-  card.copyText.addEventListener("click", async () => {
-    const text = card.puzzleString.textContent;
-    if (!text) return;
-    try {
-      await copyText(text);
-      flashButton(card.copyText, "Copied");
-      card.status.textContent = "";
-    } catch {
-      card.status.textContent = "Copy failed. Select the string to copy it.";
-    }
-  });
-  card.copyImage.addEventListener("click", async () => {
-    if (!card.puzzle) return;
-    try {
-      const result = await copyGridImage(card.puzzle, null, false, "seventeen-puzzle.png");
-      if (result.copied) {
-        flashButton(card.copyImage, "Copied");
-        card.status.textContent = "";
-      } else {
-        card.status.textContent =
-          "This browser cannot put images on the clipboard, so the puzzle image was downloaded.";
-      }
-    } catch {
-      card.status.textContent = "Could not copy the puzzle image.";
-    }
-  });
-  cards.push(card);
-  renumber();
-  saveCount();
-}
-
-addButton.addEventListener("click", () => {
-  if (cards.length >= 8) return;
-  addGenerator();
+panel.start.addEventListener("click", startSearch);
+panel.stop.addEventListener("click", () => {
+  if (!searching || settled) return;
+  const kept = best < 81 ? ` Best so far: ${best} clues.` : "";
+  finishSearch(`Search stopped.${kept}`);
 });
 
-const initial = loadCount();
-for (let i = 0; i < initial; i++) addGenerator();
+panel.copyText.addEventListener("click", async () => {
+  const text = panel.puzzleString.textContent;
+  if (!text) return;
+  try {
+    await copyText(text);
+    flashButton(panel.copyText, "Copied");
+  } catch {
+    panel.status.textContent = "Copy failed. Select the string to copy it.";
+  }
+});
+
+panel.copyImage.addEventListener("click", async () => {
+  if (!panel.puzzle) return;
+  try {
+    const result = await copyGridImage(panel.puzzle, null, markDiagonals(), `${variant}-puzzle.png`);
+    if (result.copied) flashButton(panel.copyImage, "Copied");
+    else {
+      panel.status.textContent =
+        "This browser cannot put images on the clipboard, so the puzzle image was downloaded.";
+    }
+  } catch {
+    panel.status.textContent = "Could not copy the puzzle image.";
+  }
+});
+
+chooser.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-variant]");
+  if (!button) return;
+  showVariant(button.dataset.variant);
+});
+
+panel.stop.disabled = true;
+showVariant("classic");

@@ -38,6 +38,8 @@ __attribute__((import_module("env"), import_name("host_should_stop")))
 int host_should_stop(void);
 __attribute__((import_module("env"), import_name("host_progress")))
 void host_progress(int best, int checked18, int checked19, int elapsed_ms);
+__attribute__((import_module("env"), import_name("host_breakthrough")))
+void host_breakthrough(int clues, int elapsed_ms);
 
 static int FOUND_17 = 0;
 static int GLOBAL_BEST = 81;
@@ -473,22 +475,17 @@ static void puzzle_to_str(const uint8_t *p, char *s) {
 }
 
 static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) {
-    if (clues <= 18 && solve_count(p, 2) != 1) return;
-    int prev = GLOBAL_BEST;
-    if (clues < prev) {
-        prev = GLOBAL_BEST;
-        if (clues < prev) {
-            GLOBAL_BEST = clues;
-            uint8_t sol[81];
-            solve_one(p, sol);
-            if (clues <= 17 && solve_count(p, 2) == 1) {
-                memcpy(WIN_PUZZLE, p, 81);
-                memcpy(WIN_SOL, sol, 81);
-                FOUND_17 = 1;
-            }
-            maybe_progress();
-        }
-    }
+    (void)tid;
+    (void)steps;
+    if (solve_count(p, 2) != 1) return;
+    if (clues > GLOBAL_BEST) return;
+    if (clues < GLOBAL_BEST) GLOBAL_BEST = clues;
+    uint8_t sol[81];
+    if (!solve_one(p, sol)) return;
+    memcpy(WIN_PUZZLE, p, 81);
+    memcpy(WIN_SOL, sol, 81);
+    host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
+    maybe_progress();
 }
 
 // Combined 1-swap expansion + monotonicity-pruned 2-to-1 reduction!
@@ -646,13 +643,13 @@ static int WORK_STALE = 0;
 static int WORK_ACTIVE = 0;
 static int WORK_TID = 0;
 
-// Run until a 17-clue puzzle is found or the host asks to pause.
+// Keep searching until the host asks to stop. Finding a puzzle never ends the search.
 // State is kept so the host can share puzzles between slices.
 static void search_pump_body(void) {
     Rng *rng = &WORK_RNG;
     EnumCtx *ctx = &WORK_CTX;
 
-    while (!FOUND_17) {
+    while (!host_should_stop()) {
         if (host_should_stop()) return;
 
         if (!WORK_ACTIVE) {
@@ -671,7 +668,7 @@ static void search_pump_body(void) {
             WORK_ACTIVE = 1;
         }
 
-        while (!FOUND_17 && WORK_STALE < 20) {
+        while (!host_should_stop() && WORK_STALE < 20) {
             if (host_should_stop()) return;
             WORK_STEPS++;
             report_puzzle(WORK_TID, WORK_CUR_K, WORK_CUR, WORK_STEPS);
@@ -683,13 +680,13 @@ static void search_pump_body(void) {
                 if (analyze_and_reduce(WORK_CUR, 18, 250, 4000, 300, 5000, next, 1, rng, ctx)) {
                     int nk = dig_to_minimal(next, rng);
                     report_puzzle(WORK_TID, nk, next, WORK_STEPS);
-                    if (nk <= 17) break;
                 }
                 if (host_should_stop()) return;
-                for (int t = 0; t < 2 && !FOUND_17; t++) {
+                for (int t = 0; t < 2 && !host_should_stop(); t++) {
                     uint8_t cand[81];
                     int ck = perturb_alt_sol(WORK_CUR, cand, 2 + (t & 1), rng, ctx);
-                    if (ck <= 17) { report_puzzle(WORK_TID, ck, cand, WORK_STEPS); break; }
+                    if (ck <= WORK_CUR_K) report_puzzle(WORK_TID, ck, cand, WORK_STEPS);
+                    if (ck < WORK_CUR_K) break;
                     else if (ck == 18) push_pool18(cand, 500, rng);
                     else if (ck == 19) push_pool19(cand, 500, rng);
                     if (host_should_stop()) return;
@@ -766,11 +763,11 @@ int search_pump(void) {
     return FOUND_17 ? 1 : 0;
 }
 
-// Run until a 17-clue puzzle is found or the host asks to stop.
+// Run until the host asks to stop. A found puzzle is reported and the search continues.
 int run_search(uint32_t seed_lo, uint32_t seed_hi, int tid) {
     search_begin(seed_lo, seed_hi, tid);
-    while (!FOUND_17 && !host_should_stop()) search_pump_body();
-    return FOUND_17 ? 1 : 0;
+    while (!host_should_stop()) search_pump_body();
+    return GLOBAL_BEST < 81 ? 1 : 0;
 }
 
 uint8_t *puzzle_ptr(void) { return WIN_PUZZLE; }

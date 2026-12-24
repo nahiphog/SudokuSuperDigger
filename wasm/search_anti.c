@@ -426,7 +426,7 @@ typedef struct {
     int score;
 } ScoredPuzzle;
 
-#define POOL_LEVELS 20
+#define POOL_LEVELS 82
 #define GPOOL18_CAP 4096
 #define GPOOL19_CAP 8192
 static ScoredPuzzle GPOOL[POOL_LEVELS][GPOOL18_CAP];
@@ -453,7 +453,7 @@ static void pool_push(int lvl, const uint8_t *p, int score, Rng *r) {
     }
 }
 static int pool_pop(int lvl, uint8_t *out, Rng *r) {
-    if (GPOOLN[lvl] == 0) return 0;
+    if (lvl < 0 || lvl >= POOL_LEVELS || GPOOLN[lvl] == 0) return 0;
     int best_i = rndn(r, GPOOLN[lvl]);
     int best_s = GPOOL[lvl][best_i].score;
     for (int t = 0; t < 3; t++) {
@@ -477,19 +477,16 @@ static void puzzle_to_str(const uint8_t *p, char *s) {
 }
 
 static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) {
+    (void)tid;
+    (void)steps;
     if (solve_count(p, 2) != 1) return;
-    int prev = GLOBAL_BEST;
-    if (clues < prev) {
-        prev = GLOBAL_BEST;
-        if (clues < prev) {
-            GLOBAL_BEST = clues;
-            uint8_t sol[81];
-            solve_one(p, sol);
-            memcpy(WIN_PUZZLE, p, 81);
-            memcpy(WIN_SOL, sol, 81);
-            host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
-        }
-    }
+    if (clues > GLOBAL_BEST) return;
+    if (clues < GLOBAL_BEST) GLOBAL_BEST = clues;
+    uint8_t sol[81];
+    if (!solve_one(p, sol)) return;
+    memcpy(WIN_PUZZLE, p, 81);
+    memcpy(WIN_SOL, sol, 81);
+    host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
 }
 
 static uint64_t TOTAL_18_CHECKED = 0;

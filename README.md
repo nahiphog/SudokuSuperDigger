@@ -2,34 +2,28 @@
 
 A small website that searches for Sudoku puzzles from scratch in the browser.
 
-- **Classic 17-clue**: a classic 9×9 puzzle with exactly 17 clues and one solution.
+- **Classic**: normal Sudoku rules.
 - **Diagonal**: normal Sudoku rules, and digits may not repeat on either main diagonal.
 - **Anti-diagonal**: normal Sudoku rules, and each marked diagonal uses exactly three digits. Each of its three triplets is a permutation of those same three digits.
+- **Queen**: normal Sudoku rules, and no two 9s share a diagonal. Two cells share a diagonal when the absolute difference of their rows equals the absolute difference of their columns.
 
-The site does not store or download a catalogue of known puzzles. Every puzzle is searched for in the browser.
+The site does not store or download a catalogue of known puzzles. Every puzzle is searched for in the browser. The search does not stop at a preset clue count.
 
 ## Use
 
-Choose **Classic 17-clue**, **Diagonal**, or **Anti-diagonal**.
+Choose **Classic**, **Diagonal**, **Anti-diagonal**, or **Queen**, then press **Generate puzzle**. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
 
-For the classic generator, press **Generate 17-clue puzzle**. The search runs in background workers. When a puzzle is found, the page checks it again before drawing it:
-
-- exactly 17 givens
-- exactly one solution
-
-**Add button** places another generator on the page. Those extra buttons are remembered in this browser.
-
-For Diagonal and Anti-diagonal, press **Start search**. The search keeps looking for a puzzle with fewer clues until you press **Stop**, or until an optional time limit in seconds runs out. Each time the search finds a puzzle with fewer clues than the best so far, the page records a breakthrough. The clue counts are shown as a chain, such as `17→16→13→12`, with the elapsed time of each step.
+Each time the search finds a puzzle with fewer clues than the best so far, the page records a breakthrough. The clue counts are shown as a chain, such as `21→20→19→18`, with the elapsed time of each step.
 
 The page shows one board: the best puzzle found so far. It is drawn as a puzzle grid, with the completed solution beside it, and as an 81-character string with `.` for empty cells. In the solution grid, clue cells are black and cells filled in to complete the grid are blue. **Copy text** copies the 81-character string. **Copy image** copies the puzzle grid as a PNG. If the browser cannot put an image on the clipboard, the page downloads the image and says so.
 
 A shown puzzle is displayed only after the page recounts its clues and confirms a single solution under the chosen rules.
 
-On this machine, a browser diagonal search reached 13 clues in 77.0 seconds, with the chain `18→17→16→14→13`. A browser anti-diagonal search reached 11 clues in 4.04 seconds, with the chain `16→15→14→13→12→11`. A classic generation on the same page finished in 40.2 seconds. The searches are random, so another run can take a different path and a different amount of time.
+In three-minute browser runs on this machine, the best boards were 17 clues for Classic, 13 for Diagonal, 11 for Anti-diagonal, and 16 for Queen. Each search was still running at three minutes and stopped only when Stop was pressed. The searches are random, so another run can take a different path.
 
 ## How generation works
 
-The browser runs the earlier C searches compiled to WebAssembly, with one worker per processor core. The method is:
+The browser runs the searches compiled to WebAssembly, with one worker per processor core inside the single search. The method is:
 
 1. Fill a random complete grid that obeys the chosen rules.
 2. Dig clues in random order, keeping a removal only when the puzzle still has one solution. The result is a minimal puzzle.
@@ -39,7 +33,7 @@ The browser runs the earlier C searches compiled to WebAssembly, with one worker
 
 Solution enumeration used during the search can stop early if it hits a solution cap or a node budget. An early stop is treated as incomplete. Counts from an incomplete enumeration are never used to claim that a cell and digit are unique.
 
-Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. A classic puzzle is displayed only if that count is exactly one and the clue count is exactly 17. A diagonal or anti-diagonal puzzle is displayed only if that count is exactly one under the variant rules.
+Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules.
 
 ## Run locally
 
@@ -54,13 +48,10 @@ Then open `http://127.0.0.1:4173`.
 ```bash
 node test/oracle.mjs
 node test/variant-oracle.mjs
-node test/variant-wasm.mjs diagonal 20000
-node test/variant-wasm.mjs anti 20000
-node test/variant-parallel.mjs diagonal 4 120000
-node test/variant-parallel.mjs anti 4 120000
+node test/variant-wasm.mjs queen 20000
 ```
 
-`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the diagonal and anti-diagonal rules, including the example anti-diagonal puzzle. The page uses those verifiers on every generated puzzle.
+`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the diagonal, anti-diagonal, and Queen rules, including the example Queen puzzle.
 
 To rebuild the WebAssembly modules:
 
@@ -73,4 +64,4 @@ clang --target=wasm32 -O3 -nostdlib -fno-builtin \
   -o wasm/search17.wasm wasm/search17.c
 ```
 
-Use the same command for `wasm/search_diag.c` and `wasm/search_anti.c`.
+Use the same command for `wasm/search_diag.c`, `wasm/search_anti.c`, and `wasm/search_queen.c`.

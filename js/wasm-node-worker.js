@@ -1,39 +1,34 @@
 import { parentPort, workerData } from "node:worker_threads";
 import fs from "node:fs";
-import { verifySeventeen, puzzleToString } from "./solver.js";
+import { verifyUnique, puzzleToString } from "./solver.js";
 
 const bytes = fs.readFileSync(new URL("../wasm/search17.wasm", import.meta.url));
 const started = Date.now();
+let instance;
+let reported = false;
 
-const { instance } = await WebAssembly.instantiate(bytes, {
+({ instance } = await WebAssembly.instantiate(bytes, {
   env: {
     host_now_ms: () => Date.now(),
     host_should_stop: () => (Date.now() - started > workerData.maxMs ? 1 : 0),
-    host_progress: (best, checked18, checked19) => {
-      parentPort.postMessage({ type: "progress", best, checked18, checked19 });
+    host_progress: () => {},
+    host_breakthrough: (clues) => {
+      if (reported || clues > 17) return;
+      const mem = new Uint8Array(instance.exports.memory.buffer);
+      const puzzle = mem.slice(instance.exports.puzzle_ptr(), instance.exports.puzzle_ptr() + 81);
+      const check = verifyUnique(puzzle);
+      if (!check.ok || check.clues !== clues) return;
+      reported = true;
+      parentPort.postMessage({
+        type: "found",
+        puzzleString: puzzleToString(puzzle),
+        solutionString: puzzleToString(check.solution),
+        elapsedMs: Date.now() - started,
+      });
     },
   },
-});
+}));
 
 const seed = BigInt(workerData.seed);
-const ok = instance.exports.run_search(Number(seed & 0xffffffffn), Number(seed >> 32n), workerData.tid);
-if (!ok) {
-  parentPort.postMessage({ type: "miss", best: instance.exports.best_clues() });
-} else {
-  const mem = new Uint8Array(instance.exports.memory.buffer);
-  const p = instance.exports.puzzle_ptr();
-  const s = instance.exports.solution_ptr();
-  const puzzle = mem.slice(p, p + 81);
-  const solution = mem.slice(s, s + 81);
-  const check = verifySeventeen(puzzle);
-  if (!check.ok) {
-    parentPort.postMessage({ type: "error", message: "WASM result failed verification" });
-  } else {
-    parentPort.postMessage({
-      type: "found",
-      puzzleString: puzzleToString(puzzle),
-      solutionString: puzzleToString(solution),
-      elapsedMs: Date.now() - started,
-    });
-  }
-}
+instance.exports.run_search(Number(seed & 0xffffffffn), Number(seed >> 32n), workerData.tid);
+if (!reported) parentPort.postMessage({ type: "miss", best: instance.exports.best_clues() });

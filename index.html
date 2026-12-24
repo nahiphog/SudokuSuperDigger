@@ -6,7 +6,7 @@
     <title>Seventeen — Sudoku clue search</title>
     <meta
       name="description"
-      content="Generate classic 17-clue Sudoku puzzles, and search for diagonal and anti-diagonal puzzles with as few givens as possible."
+      content="Search for classic, diagonal, anti-diagonal, and Queen Sudoku puzzles with as few givens as possible."
     />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
@@ -16,13 +16,13 @@
       <p class="eyebrow" id="eyebrow">Classic 9×9</p>
       <h1>Seventeen</h1>
       <p class="lede" id="lede">
-        Each generator searches from a random completed grid until it finds a
-        puzzle with exactly 17 clues and one solution. Nothing is drawn from a
-        stored catalogue. A search often takes between half a minute and two minutes.
+        Search for a classic Sudoku with as few givens as possible. The search
+        keeps going until you press Stop, and every better puzzle is checked for
+        a unique solution before it is shown.
       </p>
       <div class="chooser" id="variant-chooser" role="group" aria-label="Sudoku variant">
         <button type="button" class="btn btn-secondary is-active" data-variant="classic" aria-pressed="true">
-          Classic 17-clue
+          Classic
         </button>
         <button type="button" class="btn btn-secondary" data-variant="diagonal" aria-pressed="false">
           Diagonal
@@ -30,169 +30,64 @@
         <button type="button" class="btn btn-secondary" data-variant="anti" aria-pressed="false">
           Anti-diagonal
         </button>
+        <button type="button" class="btn btn-secondary" data-variant="queen" aria-pressed="false">
+          Queen
+        </button>
       </div>
     </header>
 
     <main>
-      <section id="classic-panel">
-        <section class="toolbar" aria-label="Generator controls">
-          <button type="button" id="add-button" class="btn btn-secondary">Add button</button>
-          <p class="hint">Added buttons stay in this browser.</p>
-        </section>
-
-        <section id="generators" class="generators" aria-live="polite"></section>
-      </section>
-
-      <section id="diagonal-panel" class="variant-panel" hidden>
-        <article class="card">
-          <div class="card-head">
-            <h2 class="card-title">Diagonal search</h2>
+      <article class="card">
+        <div class="card-head">
+          <h2 class="card-title" id="search-title">Classic search</h2>
+        </div>
+        <p class="rules" id="rules">
+          Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.
+        </p>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="start-button">Generate puzzle</button>
+          <button type="button" class="btn btn-stop" id="stop-button" disabled>Stop</button>
+        </div>
+        <div class="progress" id="progress" hidden>
+          <div class="progress-bar" aria-hidden="true"><span></span></div>
+          <p class="progress-text" id="progress-text">Searching…</p>
+        </div>
+        <p class="status" id="status" role="status"></p>
+        <div class="breakthroughs" aria-live="polite">
+          <p class="string-label">Breakthroughs</p>
+          <p class="breakthrough-chain" id="breakthrough-chain"></p>
+          <ol class="breakthrough-times" id="breakthrough-times"></ol>
+        </div>
+        <div class="result" id="result" hidden>
+          <p class="clue-count" id="clue-count"></p>
+          <div class="boards">
+            <figure class="board">
+              <figcaption>Puzzle</figcaption>
+              <div class="grid" id="puzzle-grid" role="grid" aria-label="Best puzzle"></div>
+            </figure>
+            <figure class="board">
+              <figcaption>Solution</figcaption>
+              <div class="grid" id="solution-grid" role="grid" aria-label="Solution"></div>
+            </figure>
           </div>
-          <p class="rules">
-            Normal Sudoku rules, plus no repeated digit on
-            (R1C1, R2C2, …, R9C9) or (R1C9, R2C8, …, R9C1).
-          </p>
-          <div class="actions">
-            <button type="button" class="btn btn-primary variant-start">Start search</button>
-            <button type="button" class="btn btn-secondary variant-stop" hidden>Stop</button>
-            <label class="limit-label">
-              Time limit (seconds)
-              <input class="variant-limit" type="number" min="1" step="1" placeholder="none" />
-            </label>
+          <p class="string-label">81-character string</p>
+          <div class="string-row">
+            <code class="puzzle-string" id="puzzle-string"></code>
+            <button type="button" class="btn btn-secondary" id="copy-text-button">Copy text</button>
+            <button type="button" class="btn btn-secondary" id="copy-image-button">Copy image</button>
           </div>
-          <div class="progress" hidden>
-            <div class="progress-bar" aria-hidden="true"><span></span></div>
-            <p class="progress-text">Searching…</p>
-          </div>
-          <p class="status" role="status"></p>
-          <div class="breakthroughs" aria-live="polite">
-            <p class="string-label">Breakthroughs</p>
-            <p class="breakthrough-chain"></p>
-            <ol class="breakthrough-times"></ol>
-          </div>
-          <div class="result" hidden>
-            <p class="clue-count"></p>
-            <div class="boards">
-              <figure class="board">
-                <figcaption>Puzzle</figcaption>
-                <div class="grid puzzle-grid" role="grid" aria-label="Best diagonal puzzle"></div>
-              </figure>
-              <figure class="board">
-                <figcaption>Solution</figcaption>
-                <div class="grid solution-grid" role="grid" aria-label="Diagonal solution"></div>
-              </figure>
-            </div>
-            <p class="string-label">81-character string</p>
-            <div class="string-row">
-              <code class="puzzle-string"></code>
-              <button type="button" class="btn btn-secondary copy-text-button">Copy text</button>
-              <button type="button" class="btn btn-secondary copy-image-button">Copy image</button>
-            </div>
-            <p class="verify"></p>
-          </div>
-        </article>
-      </section>
-
-      <section id="anti-panel" class="variant-panel" hidden>
-        <article class="card">
-          <div class="card-head">
-            <h2 class="card-title">Anti-diagonal search</h2>
-          </div>
-          <p class="rules">
-            Normal Sudoku rules. Each marked diagonal uses exactly three digits,
-            and each triplet — (R1C1, R2C2, R3C3), (R4C4, R5C5, R6C6), (R7C7, R8C8, R9C9),
-            and the matching anti-diagonal triplets — is a permutation of those three digits.
-          </p>
-          <div class="actions">
-            <button type="button" class="btn btn-primary variant-start">Start search</button>
-            <button type="button" class="btn btn-secondary variant-stop" hidden>Stop</button>
-            <label class="limit-label">
-              Time limit (seconds)
-              <input class="variant-limit" type="number" min="1" step="1" placeholder="none" />
-            </label>
-          </div>
-          <div class="progress" hidden>
-            <div class="progress-bar" aria-hidden="true"><span></span></div>
-            <p class="progress-text">Searching…</p>
-          </div>
-          <p class="status" role="status"></p>
-          <div class="breakthroughs" aria-live="polite">
-            <p class="string-label">Breakthroughs</p>
-            <p class="breakthrough-chain"></p>
-            <ol class="breakthrough-times"></ol>
-          </div>
-          <div class="result" hidden>
-            <p class="clue-count"></p>
-            <div class="boards">
-              <figure class="board">
-                <figcaption>Puzzle</figcaption>
-                <div class="grid puzzle-grid" role="grid" aria-label="Best anti-diagonal puzzle"></div>
-              </figure>
-              <figure class="board">
-                <figcaption>Solution</figcaption>
-                <div class="grid solution-grid" role="grid" aria-label="Anti-diagonal solution"></div>
-              </figure>
-            </div>
-            <p class="string-label">81-character string</p>
-            <div class="string-row">
-              <code class="puzzle-string"></code>
-              <button type="button" class="btn btn-secondary copy-text-button">Copy text</button>
-              <button type="button" class="btn btn-secondary copy-image-button">Copy image</button>
-            </div>
-            <p class="verify"></p>
-          </div>
-        </article>
-      </section>
+          <p class="verify" id="verify"></p>
+        </div>
+      </article>
     </main>
 
     <footer>
       <p>
         A shown puzzle is displayed only after the page recounts its clues and
-        confirms a single solution under the chosen rules.
+        confirms a single solution under the chosen rules. One search runs at a time.
       </p>
     </footer>
 
-    <template id="generator-template">
-      <article class="card">
-        <div class="card-head">
-          <h2 class="card-title">Generator</h2>
-          <button type="button" class="btn btn-ghost remove-button" hidden>Remove</button>
-        </div>
-        <div class="actions">
-          <button type="button" class="btn btn-primary generate-button">
-            Generate 17-clue puzzle
-          </button>
-          <button type="button" class="btn btn-secondary cancel-button" hidden>Cancel</button>
-        </div>
-        <div class="progress" hidden>
-          <div class="progress-bar" aria-hidden="true"><span></span></div>
-          <p class="progress-text">Searching…</p>
-        </div>
-        <p class="status" role="status"></p>
-        <div class="result" hidden>
-          <div class="boards">
-            <figure class="board">
-              <figcaption>Puzzle</figcaption>
-              <div class="grid puzzle-grid" role="grid" aria-label="Sudoku puzzle"></div>
-            </figure>
-            <figure class="board">
-              <figcaption>Solution</figcaption>
-              <div class="grid solution-grid" role="grid" aria-label="Sudoku solution"></div>
-            </figure>
-          </div>
-          <p class="string-label">81-character string</p>
-          <div class="string-row">
-            <code class="puzzle-string"></code>
-            <button type="button" class="btn btn-secondary copy-text-button">Copy text</button>
-            <button type="button" class="btn btn-secondary copy-image-button">Copy image</button>
-          </div>
-          <p class="verify"></p>
-          <p class="timing"></p>
-        </div>
-      </article>
-    </template>
-
     <script type="module" src="js/app.js"></script>
-    <script type="module" src="js/variant-app.js"></script>
   </body>
 </html>

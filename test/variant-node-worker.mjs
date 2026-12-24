@@ -2,7 +2,14 @@ import { parentPort, workerData } from "node:worker_threads";
 import fs from "node:fs";
 import { clueCount, puzzleToString, verifyVariant } from "../js/variant.js";
 
-const file = workerData.variant === "diagonal" ? "search_diag.wasm" : "search_anti.wasm";
+const file =
+  workerData.variant === "classic"
+    ? "search17.wasm"
+    : workerData.variant === "diagonal"
+      ? "search_diag.wasm"
+      : workerData.variant === "queen"
+        ? "search_queen.wasm"
+        : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const started = Date.now();
 let instance;

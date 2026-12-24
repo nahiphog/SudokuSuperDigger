@@ -35,6 +35,10 @@ footer {
   margin: 0 auto;
 }
 
+main {
+  padding-bottom: 28px;
+}
+
 .top {
   padding: 36px 0 8px;
 }
@@ -229,6 +233,17 @@ footer,
   background: #fff;
   color: var(--ink);
   border-color: var(--line);
+}
+
+.btn-stop {
+  background: #fff;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn-stop:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .btn-ghost {
