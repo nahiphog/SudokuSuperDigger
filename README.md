@@ -31,8 +31,9 @@ The browser runs the searches compiled to WebAssembly, with one worker per proce
 3. Make exact sideways moves. Remove one clue and enumerate every solution of what remains. If some empty cell and digit appears in exactly one of those solutions, putting that digit back gives a different unique puzzle with the same number of clues.
 4. Make exact reductions. Remove two clues and enumerate every solution. If some cell and digit appears in exactly one solution, adding it lowers the clue count by one.
 5. When the search stalls, remove a few clues, take an alternative solution of the loosened puzzle, rebuild a unique puzzle around that solution, and dig again.
+6. Make small changes to puzzles this search has already found, especially puzzles at the best clue count and one clue above it. The changes swap two digits, rename the digits, move a clue to another cell and fill that cell from the puzzle's own solution, or change one clue to a different digit. A changed puzzle is kept only when it still has exactly one solution under the chosen rules. If it has several solutions, clues from one of those solutions are put back until only one solution remains. The result is then dug down, and puzzles at the best clue count, one above it, or fewer are put back into the search. No outside catalogue is used.
 
-Solution enumeration used during the search can stop early if it hits a solution cap or a node budget. An early stop is treated as incomplete. Counts from an incomplete enumeration are never used to claim that a cell and digit are unique.
+Solution enumeration used during the search can stop early if it hits a solution cap or a node budget. An early stop is treated as incomplete. Counts from an incomplete enumeration are never used to claim that a cell and digit are unique. The separate uniqueness check used before a puzzle is shown, and before a changed puzzle is kept, counts solutions with no node budget.
 
 Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules.
 

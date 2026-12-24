@@ -474,9 +474,19 @@ static void puzzle_to_str(const uint8_t *p, char *s) {
     s[81] = 0;
 }
 
+static void royle_pool(const uint8_t *p, int clues, Rng *r);
+static void royle_remember(const uint8_t *p, int clues);
+
+static int clues_now(const uint8_t *p) {
+    int n = 0;
+    for (int i = 0; i < 81; i++) n += p[i] != 0;
+    return n;
+}
+
 static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) {
     (void)tid;
     (void)steps;
+    clues = clues_now(p);
     if (solve_count(p, 2) != 1) return;
     if (clues > GLOBAL_BEST) return;
     if (clues < GLOBAL_BEST) GLOBAL_BEST = clues;
@@ -485,7 +495,176 @@ static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) 
     memcpy(WIN_PUZZLE, p, 81);
     memcpy(WIN_SOL, sol, 81);
     host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
+    royle_remember(p, clues);
     maybe_progress();
+}
+
+
+#define ROYLE_POOL_CAP 2048
+static uint8_t ROYLE_POOL[ROYLE_POOL_CAP][81];
+static int ROYLE_POOL_K[ROYLE_POOL_CAP];
+static int ROYLE_POOL_N = 0;
+
+static void royle_pool(const uint8_t *p, int clues, Rng *r) {
+    if (clues == 18) push_pool18(p, 400, r);
+    else if (clues == 19) push_pool19(p, 400, r);
+    if (GLOBAL_BEST >= 81 || clues > GLOBAL_BEST + 1) return;
+    for (int i = 0; i < ROYLE_POOL_N; i++) {
+        if (ROYLE_POOL_K[i] == clues && memcmp(ROYLE_POOL[i], p, 81) == 0) return;
+    }
+    int slot = ROYLE_POOL_N < ROYLE_POOL_CAP ? ROYLE_POOL_N++ : rndn(r, ROYLE_POOL_CAP);
+    memcpy(ROYLE_POOL[slot], p, 81);
+    ROYLE_POOL_K[slot] = clues;
+}
+
+static int royle_pop(uint8_t *out, int *clues, Rng *r) {
+    if (ROYLE_POOL_N == 0 || GLOBAL_BEST >= 81) return 0;
+    int choices[ROYLE_POOL_CAP];
+    int n = 0;
+    for (int i = 0; i < ROYLE_POOL_N; i++) {
+        if (ROYLE_POOL_K[i] == GLOBAL_BEST || ROYLE_POOL_K[i] == GLOBAL_BEST + 1) choices[n++] = i;
+    }
+    if (!n) return 0;
+    int idx = choices[rndn(r, n)];
+    memcpy(out, ROYLE_POOL[idx], 81);
+    *clues = ROYLE_POOL_K[idx];
+    ROYLE_POOL_N--;
+    if (idx != ROYLE_POOL_N) {
+        memcpy(ROYLE_POOL[idx], ROYLE_POOL[ROYLE_POOL_N], 81);
+        ROYLE_POOL_K[idx] = ROYLE_POOL_K[ROYLE_POOL_N];
+    }
+    return 1;
+}
+
+
+// ---- Royle-style perturbations ----
+// These start only from puzzles this search has already found. There is no catalogue.
+// A result is kept only after a complete uniqueness count. An early enumeration stop
+// is treated as incomplete and is not used as a uniqueness claim.
+static void royle_remember(const uint8_t *p, int clues);
+
+#define ROYLE_SEEN 64
+static uint8_t ROYLE_P[ROYLE_SEEN][81];
+static int ROYLE_K[ROYLE_SEEN];
+static int ROYLE_N = 0;
+static int ROYLE_AT = 0;
+
+static void royle_reset(void) {
+    ROYLE_N = 0;
+    ROYLE_AT = 0;
+}
+
+static void royle_remember(const uint8_t *p, int clues) {
+    if (GLOBAL_BEST >= 81 || clues < 1 || clues > GLOBAL_BEST + 1) return;
+    for (int i = 0; i < ROYLE_N; i++) {
+        if (memcmp(ROYLE_P[i], p, 81) == 0) return;
+    }
+    int slot;
+    if (ROYLE_N < ROYLE_SEEN) slot = ROYLE_N++;
+    else {
+        slot = ROYLE_AT;
+        ROYLE_AT = (ROYLE_AT + 1) % ROYLE_SEEN;
+    }
+    memcpy(ROYLE_P[slot], p, 81);
+    ROYLE_K[slot] = clues;
+}
+
+static int royle_repair(uint8_t *p, Rng *r) {
+    int n = solve_count(p, 2);
+    if (n == 1) return 1;
+    if (n == 0) return 0;
+    uint8_t sol[81];
+    if (!solve_one(p, sol)) return 0;
+    int emp[81], ne = 0;
+    for (int i = 0; i < 81; i++) if (!p[i]) emp[ne++] = i;
+    shuffle(emp, ne, r);
+    for (int k = 0; k < ne && solve_count(p, 2) != 1; k++) p[emp[k]] = sol[emp[k]];
+    return solve_count(p, 2) == 1;
+}
+
+static void royle_keep(uint8_t *p, Rng *r) {
+    if (!royle_repair(p, r)) return;
+    int k = dig_to_minimal(p, r);
+    if (solve_count(p, 2) != 1) return;
+    if (k <= GLOBAL_BEST) report_puzzle(0, k, p, 0);
+    if (GLOBAL_BEST < 81 && k <= GLOBAL_BEST + 1) {
+        royle_pool(p, k, r);
+        royle_remember(p, k);
+    }
+}
+
+static void royle_swap_digits(const uint8_t *src, uint8_t *out, Rng *r) {
+    int a = 1 + rndn(r, 9);
+    int b = 1 + rndn(r, 8);
+    if (b >= a) b++;
+    memcpy(out, src, 81);
+    for (int i = 0; i < 81; i++) {
+        if (out[i] == a) out[i] = (uint8_t)b;
+        else if (out[i] == b) out[i] = (uint8_t)a;
+    }
+}
+
+static int royle_move_clue(const uint8_t *src, uint8_t *out, Rng *r) {
+    uint8_t sol[81];
+    if (!solve_one(src, sol)) return 0;
+    int clues[81], nc = 0, empty[81], ne = 0;
+    for (int i = 0; i < 81; i++) {
+        if (src[i]) clues[nc++] = i;
+        else empty[ne++] = i;
+    }
+    if (!nc || !ne) return 0;
+    memcpy(out, src, 81);
+    out[clues[rndn(r, nc)]] = 0;
+    int to = empty[rndn(r, ne)];
+    out[to] = sol[to];
+    return 1;
+}
+
+static int royle_change_digit(const uint8_t *src, uint8_t *out, Rng *r) {
+    int clues[81], nc = 0;
+    for (int i = 0; i < 81; i++) if (src[i]) clues[nc++] = i;
+    if (!nc) return 0;
+    memcpy(out, src, 81);
+    int cell = clues[rndn(r, nc)];
+    int d = 1 + rndn(r, 8);
+    if (d >= src[cell]) d++;
+    out[cell] = (uint8_t)d;
+    return 1;
+}
+
+static int royle_relabel(const uint8_t *src, uint8_t *out, Rng *r) {
+    int perm[10];
+    for (int d = 1; d <= 9; d++) perm[d] = d;
+    for (int d = 9; d > 1; d--) {
+        int j = 1 + rndn(r, d);
+        int t = perm[d]; perm[d] = perm[j]; perm[j] = t;
+    }
+    memcpy(out, src, 81);
+    for (int i = 0; i < 81; i++) if (out[i]) out[i] = (uint8_t)perm[out[i]];
+    return 1;
+}
+
+static void royle_batch(Rng *r) {
+    if (ROYLE_N == 0 || GLOBAL_BEST >= 81 || host_should_stop()) return;
+    int pick = -1;
+    for (int t = 0; t < 10; t++) {
+        int i = rndn(r, ROYLE_N);
+        if (ROYLE_K[i] == GLOBAL_BEST || ROYLE_K[i] == GLOBAL_BEST + 1) { pick = i; break; }
+    }
+    if (pick < 0) return;
+    uint8_t src[81];
+    memcpy(src, ROYLE_P[pick], 81);
+    uint8_t cand[81];
+    for (int t = 0; t < 4; t++) {
+        if (host_should_stop()) return;
+        int kind = rndn(r, 4);
+        int ok = 1;
+        if (kind == 0) royle_swap_digits(src, cand, r);
+        else if (kind == 1) ok = royle_move_clue(src, cand, r);
+        else if (kind == 2) ok = royle_change_digit(src, cand, r);
+        else ok = royle_relabel(src, cand, r);
+        if (ok) royle_keep(cand, r);
+    }
 }
 
 // Combined 1-swap expansion + monotonicity-pruned 2-to-1 reduction!
@@ -654,10 +833,11 @@ static void search_pump_body(void) {
 
         if (!WORK_ACTIVE) {
             int force_fresh = (rndn(rng, 10) < 3);
-            if (!force_fresh && pop_pool18(WORK_CUR, rng)) {
-                WORK_CUR_K = 18;
+            if (!force_fresh && royle_pop(WORK_CUR, &WORK_CUR_K, rng)) {
+            } else if (!force_fresh && pop_pool18(WORK_CUR, rng)) {
+                WORK_CUR_K = clues_now(WORK_CUR);
             } else if (!force_fresh && pop_pool19(WORK_CUR, rng)) {
-                WORK_CUR_K = 19;
+                WORK_CUR_K = clues_now(WORK_CUR);
             } else {
                 uint8_t full[81];
                 gen_full_grid(full, rng);
@@ -731,6 +911,8 @@ static void search_pump_body(void) {
                 else WORK_STALE++;
             }
         }
+        if (WORK_CUR_K <= GLOBAL_BEST + 1) royle_remember(WORK_CUR, WORK_CUR_K);
+        if ((WORK_STEPS & 3u) == 0) royle_batch(rng);
         WORK_ACTIVE = 0;
     }
 }
@@ -746,6 +928,8 @@ void search_begin(uint32_t seed_lo, uint32_t seed_hi, int tid) {
     TOTAL_PAIRS_EXACT = 0;
     GPOOL18_N = 0;
     GPOOL19_N = 0;
+    ROYLE_POOL_N = 0;
+    royle_reset();
     OFFER_N = 0;
     IMPORTING = 0;
     LAST_PROGRESS_MS = 0;
