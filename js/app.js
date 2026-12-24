@@ -4,6 +4,13 @@ import {
   stringToPuzzle,
   verifySeventeen,
 } from "./solver.js";
+import {
+  copyGridImage,
+  copyText,
+  flashButton,
+  renderPuzzleGrid,
+  renderSolutionGrid,
+} from "./board.js";
 
 const STORAGE_KEY = "seventeen.generators.v1";
 const generatorsEl = document.getElementById("generators");
@@ -35,24 +42,6 @@ function randomSeedString() {
   return ((BigInt(buf[0]) << 32n) | BigInt(buf[1])).toString();
 }
 
-function renderGrid(gridEl, puzzle, solution, showSolution) {
-  gridEl.replaceChildren();
-  for (let i = 0; i < 81; i++) {
-    const cell = document.createElement("div");
-    cell.className = "cell";
-    cell.setAttribute("role", "gridcell");
-    const given = puzzle[i];
-    if (given) {
-      cell.textContent = String(given);
-      cell.classList.add("given");
-    } else if (showSolution && solution) {
-      cell.textContent = String(solution[i]);
-      cell.classList.add("filled");
-    }
-    gridEl.appendChild(cell);
-  }
-}
-
 function setBusy(card, busy) {
   card.generate.disabled = busy;
   card.cancel.hidden = !busy;
@@ -73,8 +62,8 @@ function showResult(card, puzzleStr, solutionStr, elapsedMs, check) {
   const solution = stringToPuzzle(solutionStr);
   card.puzzle = puzzle;
   card.solution = solution;
-  card.solutionToggle.checked = false;
-  renderGrid(card.grid, puzzle, solution, false);
+  renderPuzzleGrid(card.puzzleGrid, puzzle, false);
+  renderSolutionGrid(card.solutionGrid, puzzle, solution, false);
   card.puzzleString.textContent = puzzleStr;
   card.verify.textContent =
     `Verified on this page: ${check.clues} givens, ${check.solutions} solution.`;
@@ -208,10 +197,11 @@ function addGenerator() {
     progressText: node.querySelector(".progress-text"),
     status: node.querySelector(".status"),
     result: node.querySelector(".result"),
-    grid: node.querySelector(".grid"),
-    solutionToggle: node.querySelector(".solution-toggle"),
+    puzzleGrid: node.querySelector(".puzzle-grid"),
+    solutionGrid: node.querySelector(".solution-grid"),
     puzzleString: node.querySelector(".puzzle-string"),
-    copy: node.querySelector(".copy-button"),
+    copyText: node.querySelector(".copy-text-button"),
+    copyImage: node.querySelector(".copy-image-button"),
     verify: node.querySelector(".verify"),
     timing: node.querySelector(".timing"),
     workers: [],
@@ -228,21 +218,30 @@ function addGenerator() {
     saveCount();
     renumber();
   });
-  card.solutionToggle.addEventListener("change", () => {
-    if (!card.puzzle) return;
-    renderGrid(card.grid, card.puzzle, card.solution, card.solutionToggle.checked);
-  });
-  card.copy.addEventListener("click", async () => {
+  card.copyText.addEventListener("click", async () => {
     const text = card.puzzleString.textContent;
     if (!text) return;
     try {
-      await navigator.clipboard.writeText(text);
-      card.copy.textContent = "Copied";
-      setTimeout(() => {
-        card.copy.textContent = "Copy";
-      }, 1200);
+      await copyText(text);
+      flashButton(card.copyText, "Copied");
+      card.status.textContent = "";
     } catch {
       card.status.textContent = "Copy failed. Select the string to copy it.";
+    }
+  });
+  card.copyImage.addEventListener("click", async () => {
+    if (!card.puzzle) return;
+    try {
+      const result = await copyGridImage(card.puzzle, null, false, "seventeen-puzzle.png");
+      if (result.copied) {
+        flashButton(card.copyImage, "Copied");
+        card.status.textContent = "";
+      } else {
+        card.status.textContent =
+          "This browser cannot put images on the clipboard, so the puzzle image was downloaded.";
+      }
+    } catch {
+      card.status.textContent = "Could not copy the puzzle image.";
     }
   });
   cards.push(card);

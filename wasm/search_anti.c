@@ -1,0 +1,770 @@
+// search17_v2.c — High-speed from-scratch 17-clue classic 9x9 Sudoku search
+// Features: monotonicity-pruned 2-to-1 reduction, node-budgeted solution enumeration,
+//           shared 8-thread 18-clue frontier with tightness scoring & global visited set.
+// Build: gcc -O3 -march=native -pthread -o search17_v2 search17_v2.c
+
+// Freestanding WebAssembly build of the variant neighbourhood search.
+#include <stdint.h>
+
+typedef unsigned long size_t;
+#define NULL ((void *)0)
+
+void *memcpy(void *dst, const void *src, size_t n) {
+    unsigned char *d = (unsigned char *)dst;
+    const unsigned char *s = (const unsigned char *)src;
+    while (n--) *d++ = *s++;
+    return dst;
+}
+void *memset(void *dst, int c, size_t n) {
+    unsigned char *d = (unsigned char *)dst;
+    while (n--) *d++ = (unsigned char)c;
+    return dst;
+}
+int memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *x = (const unsigned char *)a;
+    const unsigned char *y = (const unsigned char *)b;
+    while (n--) {
+        if (*x != *y) return (int)*x - (int)*y;
+        x++; y++;
+    }
+    return 0;
+}
+
+__attribute__((import_module("env"), import_name("host_now_ms")))
+double host_now_ms(void);
+__attribute__((import_module("env"), import_name("host_should_stop")))
+int host_should_stop(void);
+__attribute__((import_module("env"), import_name("host_breakthrough")))
+void host_breakthrough(int clues, int elapsed_ms);
+
+static int FOUND_17 = 0;
+static int GLOBAL_BEST = 81;
+
+static uint8_t PEERS[81][40];
+static uint8_t NPEER[81];
+static uint8_t UNIT_CELLS[27][9];
+static uint64_t ZOBRIST[81][10];
+
+typedef struct { uint64_t s[4]; } Rng;
+static uint64_t splitmix(uint64_t *x) {
+    uint64_t z = (*x += 0x9E3779B97F4A7C15ULL);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+static void rng_seed(Rng *r, uint64_t seed, uint64_t stream) {
+    uint64_t x = seed + stream * 0xD1B54A32D192ED03ULL;
+    for (int i = 0; i < 4; i++) r->s[i] = splitmix(&x);
+}
+static inline uint64_t rotl(uint64_t x, int k) { return (x << k) | (x >> (64 - k)); }
+static inline uint64_t rnd64(Rng *r) {
+    uint64_t *s = r->s;
+    uint64_t res = rotl(s[1] * 5, 7) * 9, t = s[1] << 17;
+    s[2] ^= s[0]; s[3] ^= s[1]; s[1] ^= s[2]; s[0] ^= s[3];
+    s[2] ^= t; s[3] = rotl(s[3], 45);
+    return res;
+}
+static inline int rndn(Rng *r, int n) {
+    return (int)(((rnd64(r) >> 32) * (uint64_t)n) >> 32);
+}
+static void shuffle(int *a, int n, Rng *r) {
+    for (int i = n - 1; i > 0; i--) {
+        int j = rndn(r, i + 1);
+        int t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+}
+
+static void init_tables(void) {
+    for (int i = 0; i < 81; i++) {
+        int r = i / 9, c = i % 9, b = (r / 3) * 3 + c / 3;
+        int k = 0;
+        for (int j = 0; j < 81; j++) {
+            if (j == i) continue;
+            int r2 = j / 9, c2 = j % 9, b2 = (r2 / 3) * 3 + c2 / 3;
+            if (r == r2 || c == c2 || b == b2) PEERS[i][k++] = j;
+        }
+        NPEER[i] = k;
+    }
+    for (int u = 0; u < 9; u++) {
+        for (int k = 0; k < 9; k++) {
+            UNIT_CELLS[u][k] = u * 9 + k;
+            UNIT_CELLS[9 + u][k] = k * 9 + u;
+            UNIT_CELLS[18 + u][k] = (u / 3) * 27 + (u % 3) * 3 + (k / 3) * 9 + (k % 3);
+        }
+    }
+    uint64_t zseed = 0x123456789ABCDEF0ULL;
+    for (int i = 0; i < 81; i++)
+        for (int d = 0; d < 10; d++)
+            ZOBRIST[i][d] = splitmix(&zseed);
+}
+
+static inline uint64_t hash_puzzle(const uint8_t *p) {
+    uint64_t h = 0;
+    for (int i = 0; i < 81; i++) if (p[i]) h ^= ZOBRIST[i][p[i]];
+    return h ? h : 1;
+}
+
+// ---- Fast candidate-based solver ----
+typedef struct {
+    uint16_t cand[81];
+    uint8_t val[81];
+    uint8_t solved;
+} State;
+
+static inline int assign_cell(State *s, int i, uint16_t bit) {
+    if (s->val[i]) return (s->cand[i] == bit);
+    if (!(s->cand[i] & bit)) return 0;
+    uint8_t q[81];
+    int qh = 0, qt = 0;
+    s->cand[i] = bit;
+    s->val[i] = (uint8_t)(__builtin_ctz(bit) + 1);
+    s->solved++;
+    q[qt++] = (uint8_t)i;
+
+    while (qh < qt) {
+        int c = q[qh++];
+        uint16_t b = s->cand[c];
+        uint16_t nb = (uint16_t)(~b);
+        const uint8_t *peers = PEERS[c];
+        for (int k = 0; k < NPEER[c]; k++) {
+            int p = peers[k];
+            uint16_t m = s->cand[p];
+            if (m & b) {
+                m &= nb;
+                if (!m) return 0;
+                s->cand[p] = m;
+                if (!(m & (m - 1))) {
+                    if (!s->val[p]) {
+                        s->val[p] = (uint8_t)(__builtin_ctz(m) + 1);
+                        s->solved++;
+                        q[qt++] = (uint8_t)p;
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+
+// ---- Anti-diagonal constraint ----
+// Each marked diagonal is split into three triplets (cells in bands 1-3, 4-6, 7-9).
+// Each triplet lies in one box, so its three digits are distinct. The rule requires the
+// three triplets of a diagonal to be permutations of one common set of three digits.
+static const uint8_t ADIAG[2][9] = {
+    {0, 10, 20, 30, 40, 50, 60, 70, 80},
+    {8, 16, 24, 32, 40, 48, 56, 64, 72}
+};
+static int assign_cell(State *s, int i, uint16_t bit);
+static int anti_prop(State *s) {
+    for (int dgi = 0; dgi < 2; dgi++) {
+        const uint8_t *D = ADIAG[dgi];
+        uint16_t placed = 0;
+        for (int k = 0; k < 9; k++) if (s->val[D[k]]) placed |= s->cand[D[k]];
+        int np = __builtin_popcount(placed);
+        if (np > 3) return 0;
+        if (np == 3) {
+            // every diagonal cell must take a digit of the set
+            for (int k = 0; k < 9; k++) {
+                int c = D[k];
+                uint16_t m = s->cand[c] & placed;
+                if (!m) return 0;
+                if (m != s->cand[c]) {
+                    if (!(m & (m - 1))) { if (!assign_cell(s, c, m)) return 0; }
+                    else s->cand[c] = m;
+                }
+            }
+        }
+        // every digit placed on the diagonal must occur in every triplet
+        for (int bit_i = 0; bit_i < 9; bit_i++) {
+            uint16_t b = (uint16_t)(1u << bit_i);
+            if (!(placed & b)) continue;
+            for (int t = 0; t < 3; t++) {
+                int present = 0, where = -1, nw = 0;
+                for (int k = 0; k < 3; k++) {
+                    int c = D[3 * t + k];
+                    if (s->val[c]) { if (s->cand[c] == b) present = 1; }
+                    else if (s->cand[c] & b) { nw++; where = c; }
+                }
+                if (present) continue;
+                if (nw == 0) return 0;
+                if (nw == 1) { if (!assign_cell(s, where, b)) return 0; }
+            }
+        }
+    }
+    return 1;
+}
+
+static int propagate_hidden(State *s) {
+    for (;;) {
+        int changed = 0;
+        uint16_t snap[81]; int snap_solved = s->solved;
+        memcpy(snap, s->cand, sizeof snap);
+        if (!anti_prop(s)) return 0;
+        for (int u = 0; u < 27; u++) {
+            uint16_t once = 0, twice = 0, done = 0;
+            const uint8_t *uc = UNIT_CELLS[u];
+            for (int k = 0; k < 9; k++) {
+                int c = uc[k];
+                uint16_t m = s->cand[c];
+                if (s->val[c]) done |= m;
+                else { twice |= once & m; once |= m; }
+            }
+            if (((done | once) & 0x1FF) != 0x1FF) return 0;
+            uint16_t singles = once & (uint16_t)(~twice) & (uint16_t)(~done);
+            while (singles) {
+                uint16_t low = singles & (uint16_t)(-singles);
+                singles &= (uint16_t)(singles - 1);
+                for (int k = 0; k < 9; k++) {
+                    int c = uc[k];
+                    if (!s->val[c] && (s->cand[c] & low)) {
+                        if (!assign_cell(s, c, low)) return 0;
+                        changed = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        (void)changed;
+        if (s->solved == snap_solved && memcmp(snap, s->cand, sizeof snap) == 0) return 1;
+    }
+}
+
+static int init_state(State *s, const uint8_t *p) {
+    for (int i = 0; i < 81; i++) { s->cand[i] = 0x1FF; s->val[i] = 0; }
+    s->solved = 0;
+    for (int i = 0; i < 81; i++) {
+        if (p[i]) {
+            if (!assign_cell(s, i, (uint16_t)(1u << (p[i] - 1)))) return 0;
+        }
+    }
+    return 1;
+}
+
+static int count_rec(State *s, int limit) {
+    if (!propagate_hidden(s)) return 0;
+    if (s->solved == 81) return 1;
+    if (!propagate_hidden(s)) return 0;
+    if (s->solved == 81) return 1;
+    int best = -1, bestn = 10;
+    for (int i = 0; i < 81; i++) {
+        if (!s->val[i]) {
+            int n = __builtin_popcount(s->cand[i]);
+            if (n < bestn) { bestn = n; best = i; if (n == 2) break; }
+        }
+    }
+    uint16_t m = s->cand[best];
+    int cnt = 0;
+    while (m) {
+        uint16_t bit = m & (uint16_t)(-m);
+        m &= (uint16_t)(m - 1);
+        State next = *s;
+        if (assign_cell(&next, best, bit)) {
+            cnt += count_rec(&next, limit - cnt);
+            if (cnt >= limit) return cnt;
+        }
+    }
+    return cnt;
+}
+
+static int solve_count(const uint8_t *p, int limit) {
+    State s;
+    if (!init_state(&s, p)) return 0;
+    return count_rec(&s, limit);
+}
+
+typedef struct {
+    int limit;
+    int max_nodes;
+    int nodes;
+    int aborted;
+    int n_sols;
+    int cnt[81][9];
+    uint8_t first_sol[81];
+    uint8_t alt_sol[81];
+    int has_alt;
+    const uint8_t *orig_sol;
+    uint32_t rand_state;
+} EnumCtx;
+
+static void enum_rec(State *s, EnumCtx *ctx) {
+    if (ctx->aborted) return;
+    if (++ctx->nodes > ctx->max_nodes) { ctx->aborted = 1; return; }
+    if (!propagate_hidden(s)) return;
+    if (s->solved == 81) {
+        ctx->n_sols++;
+        for (int i = 0; i < 81; i++) ctx->cnt[i][s->val[i] - 1]++;
+        if (ctx->n_sols == 1) memcpy(ctx->first_sol, s->val, 81);
+        if (ctx->orig_sol && memcmp(s->val, ctx->orig_sol, 81) != 0) {
+            ctx->has_alt++;
+            ctx->rand_state = ctx->rand_state * 1664525u + 1013904223u;
+            if (ctx->has_alt == 1 || (ctx->rand_state % (uint32_t)ctx->has_alt) == 0) {
+                memcpy(ctx->alt_sol, s->val, 81);
+            }
+        }
+        if (ctx->n_sols >= ctx->limit) ctx->aborted = 1;
+        return;
+    }
+    int best = -1, bestn = 10;
+    for (int i = 0; i < 81; i++) {
+        if (!s->val[i]) {
+            int n = __builtin_popcount(s->cand[i]);
+            if (n < bestn) { bestn = n; best = i; if (n == 2) break; }
+        }
+    }
+    uint16_t m = s->cand[best];
+    while (m) {
+        uint16_t bit = m & (uint16_t)(-m);
+        m &= (uint16_t)(m - 1);
+        State next = *s;
+        if (assign_cell(&next, best, bit)) {
+            enum_rec(&next, ctx);
+            if (ctx->aborted) return;
+        }
+    }
+}
+
+// Returns n_sols. Exact iff !ctx->aborted.
+static int solve_enum(const uint8_t *p, int limit, int max_nodes, EnumCtx *ctx, const uint8_t *orig_sol, uint32_t rseed) {
+    ctx->limit = limit;
+    ctx->max_nodes = max_nodes;
+    ctx->nodes = 0;
+    ctx->aborted = 0;
+    ctx->n_sols = 0;
+    ctx->has_alt = 0;
+    ctx->orig_sol = orig_sol;
+    ctx->rand_state = rseed;
+    memset(ctx->cnt, 0, sizeof(ctx->cnt));
+    State s;
+    if (!init_state(&s, p)) return 0;
+    enum_rec(&s, ctx);
+    return ctx->n_sols;
+}
+
+static int solve_one(const uint8_t *p, uint8_t *sol) {
+    EnumCtx ctx;
+    int n = solve_enum(p, 1, 1000000, &ctx, NULL, 1);
+    if (n >= 1 && sol) memcpy(sol, ctx.first_sol, 81);
+    return n >= 1;
+}
+
+static int gen_full_rec(State *s, Rng *r) {
+    if (!propagate_hidden(s)) return 0;
+    if (s->solved == 81) return 1;
+    int best = -1, bestn = 10;
+    for (int i = 0; i < 81; i++) {
+        if (!s->val[i]) {
+            int n = __builtin_popcount(s->cand[i]);
+            if (n < bestn) { bestn = n; best = i; if (n == 2) break; }
+        }
+    }
+    int ds[9], nd = 0;
+    for (uint16_t m = s->cand[best]; m; m &= (uint16_t)(m - 1))
+        ds[nd++] = __builtin_ctz(m);
+    shuffle(ds, nd, r);
+    for (int k = 0; k < nd; k++) {
+        State next = *s;
+        if (assign_cell(&next, best, (uint16_t)(1u << ds[k]))) {
+            if (gen_full_rec(&next, r)) { *s = next; return 1; }
+        }
+    }
+    return 0;
+}
+
+static void gen_full_grid(uint8_t *out, Rng *r) {
+    State s;
+    for (int i = 0; i < 81; i++) { s.cand[i] = 0x1FF; s.val[i] = 0; }
+    s.solved = 0;
+    gen_full_rec(&s, r);
+    memcpy(out, s.val, 81);
+}
+
+static int dig_to_minimal(uint8_t *p, Rng *r) {
+    int pos[81], n = 0;
+    for (int i = 0; i < 81; i++) if (p[i]) pos[n++] = i;
+    shuffle(pos, n, r);
+    int clues = n;
+    for (int k = 0; k < n; k++) {
+        int i = pos[k];
+        uint8_t saved = p[i];
+        p[i] = 0;
+        if (solve_count(p, 2) == 1) clues--;
+        else p[i] = saved;
+    }
+    return clues;
+}
+
+// ---- Global shared state ----
+static uint8_t WIN_PUZZLE[81];
+static uint8_t WIN_SOL[81];
+static double START_TIME;
+
+// Global lock-free-ish visited set (4M entries = 32 MB)
+#define GVIS_BITS 20
+#define GVIS_SIZE (1u << GVIS_BITS)
+#define GVIS_MASK (GVIS_SIZE - 1u)
+static uint64_t GVIS[GVIS_SIZE];
+
+static int gvis_add(uint64_t h) {
+    uint32_t idx = (uint32_t)(h & GVIS_MASK);
+    for (int probe = 0; probe < 12; probe++) {
+        uint64_t cur = GVIS[idx];
+        if (cur == h) return 0;
+        if (cur == 0) {
+            GVIS[idx] = h;
+            return 1;
+        }
+        idx = (idx + 1) & GVIS_MASK;
+    }
+    GVIS[h & GVIS_MASK] = h;
+    return 1;
+}
+
+// Shared 18-clue and 19-clue pools with tightness score (lower is tighter)
+typedef struct {
+    uint8_t p[81];
+    int score;
+} ScoredPuzzle;
+
+#define POOL_LEVELS 20
+#define GPOOL18_CAP 4096
+#define GPOOL19_CAP 8192
+static ScoredPuzzle GPOOL[POOL_LEVELS][GPOOL18_CAP];
+static int GPOOLN[POOL_LEVELS];
+static int POOL_LO = 8, POOL_HI = 9;
+static int TARGET_STOP = 0;
+static int MODE_DIG = 0, DIG_TRIALS = 200;
+static int clues_of(const uint8_t *p) { int n = 0; for (int i = 0; i < 81; i++) n += p[i] != 0; return n; }
+
+
+static void pool_push(int lvl, const uint8_t *p, int score, Rng *r) {
+    if (lvl < 0 || lvl >= POOL_LEVELS) return;
+    if (!gvis_add(hash_puzzle(p))) return;
+    if (GPOOLN[lvl] < GPOOL18_CAP) {
+        memcpy(GPOOL[lvl][GPOOLN[lvl]].p, p, 81);
+        GPOOL[lvl][GPOOLN[lvl]].score = score;
+        GPOOLN[lvl]++;
+    } else {
+        int idx = rndn(r, GPOOL18_CAP);
+        if (score <= GPOOL[lvl][idx].score || rndn(r, 4) == 0) {
+            memcpy(GPOOL[lvl][idx].p, p, 81);
+            GPOOL[lvl][idx].score = score;
+        }
+    }
+}
+static int pool_pop(int lvl, uint8_t *out, Rng *r) {
+    if (GPOOLN[lvl] == 0) return 0;
+    int best_i = rndn(r, GPOOLN[lvl]);
+    int best_s = GPOOL[lvl][best_i].score;
+    for (int t = 0; t < 3; t++) {
+        int cand_i = rndn(r, GPOOLN[lvl]);
+        if (GPOOL[lvl][cand_i].score < best_s) { best_s = GPOOL[lvl][cand_i].score; best_i = cand_i; }
+    }
+    memcpy(out, GPOOL[lvl][best_i].p, 81);
+    GPOOL[lvl][best_i] = GPOOL[lvl][--GPOOLN[lvl]];
+    return 1;
+}
+static void push_pool18(const uint8_t *p, int score, Rng *r) { pool_push(clues_of(p), p, score, r); }
+static void push_pool19(const uint8_t *p, int score, Rng *r) { pool_push(clues_of(p), p, score, r); }
+
+static double now_sec(void) {
+    return host_now_ms() / 1000.0;
+}
+
+static void puzzle_to_str(const uint8_t *p, char *s) {
+    for (int i = 0; i < 81; i++) s[i] = p[i] ? (char)('0' + p[i]) : '.';
+    s[81] = 0;
+}
+
+static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) {
+    if (solve_count(p, 2) != 1) return;
+    int prev = GLOBAL_BEST;
+    if (clues < prev) {
+        prev = GLOBAL_BEST;
+        if (clues < prev) {
+            GLOBAL_BEST = clues;
+            uint8_t sol[81];
+            solve_one(p, sol);
+            memcpy(WIN_PUZZLE, p, 81);
+            memcpy(WIN_SOL, sol, 81);
+            host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
+        }
+    }
+}
+
+static uint64_t TOTAL_18_CHECKED = 0;
+static uint64_t TOTAL_19_CHECKED = 0;
+static uint64_t TOTAL_PAIRS_TESTED = 0;
+static uint64_t TOTAL_PAIRS_EXACT = 0;
+
+// Combined 1-swap expansion + monotonicity-pruned 2-to-1 reduction!
+// Returns 1 if reduced to clues-1 (written to drop_out), 0 otherwise.
+static int analyze_and_reduce(const uint8_t *p, int clues, int sol_lim1, int node_lim1,
+                              int sol_lim2, int node_lim2,
+                              uint8_t *drop_out, int push_neighbors, Rng *r, EnumCtx *ctx) {
+    int pos[81], n = 0;
+    for (int i = 0; i < 81; i++) if (p[i]) pos[n++] = i;
+    shuffle(pos, n, r);
+
+    uint8_t work[81];
+    memcpy(work, p, 81);
+
+    int ns1[81];
+    int tight_list[81], nt = 0;
+    int score = 0;
+
+    // Step 1: all n single-clue removals -> gives exact 1-swaps AND monotonicity bounds for pairs!
+    for (int a = 0; a < n; a++) {
+        if (FOUND_17) return 0;
+        int ia = pos[a];
+        uint8_t va = work[ia];
+        work[ia] = 0;
+        int ns = solve_enum(work, sol_lim1, node_lim1, ctx, NULL, (uint32_t)rnd64(r));
+        if (!ctx->aborted) {
+            ns1[a] = ns;
+            score += ns;
+            if (ns < sol_lim2) tight_list[nt++] = a;
+            if (push_neighbors && ns > 1) {
+                // Collect 1-swap neighbors!
+                int n_pushed = 0;
+                for (int i = 0; i < 81; i++) {
+                    if (work[i]) continue;
+                    for (int d = 0; d < 9; d++) {
+                        if (i == ia && d + 1 == va) continue;
+                        if (ctx->cnt[i][d] == 1) {
+                            uint8_t q[81];
+                            memcpy(q, work, 81);
+                            q[i] = (uint8_t)(d + 1);
+                            if (GLOBAL_BEST < 81 && (clues == GLOBAL_BEST || clues == GLOBAL_BEST + 1)) pool_push(clues, q, ns * 10 + n_pushed, r);
+                            n_pushed++;
+                        }
+                    }
+                }
+            }
+        } else {
+            ns1[a] = sol_lim1 + 1000;
+            score += sol_lim1;
+        }
+        work[ia] = va;
+    }
+
+    // Step 2: ONLY test pairs (a, b) where BOTH ns1[a] < sol_lim2 AND ns1[b] < sol_lim2!
+    // Sort tight_list by ns1 ascending so we test the tightest pairs first.
+    for (int i = 1; i < nt; i++) {
+        int key = tight_list[i], j = i - 1;
+        while (j >= 0 && ns1[tight_list[j]] > ns1[key]) {
+            tight_list[j + 1] = tight_list[j]; j--;
+        }
+        tight_list[j + 1] = key;
+    }
+
+    for (int ii = 0; ii < nt; ii++) {
+        int a = tight_list[ii];
+        int ia = pos[a];
+        uint8_t va = work[ia];
+        work[ia] = 0;
+        for (int jj = ii + 1; jj < nt; jj++) {
+            if (FOUND_17) { work[ia] = va; return 0; }
+            int b = tight_list[jj];
+            // Heuristic prune: if product of single-removal counts is huge, unlikely to be < sol_lim2
+            if (ns1[a] * ns1[b] > sol_lim2 * 6) continue;
+            int ib = pos[b];
+            uint8_t vb = work[ib];
+            work[ib] = 0;
+
+            TOTAL_PAIRS_TESTED++;
+            int ns = solve_enum(work, sol_lim2, node_lim2, ctx, NULL, (uint32_t)rnd64(r));
+            if (!ctx->aborted && ns > 0) {
+                TOTAL_PAIRS_EXACT++;
+                for (int i = 0; i < 81; i++) {
+                    if (work[i]) continue;
+                    for (int d = 0; d < 9; d++) {
+                        if (ctx->cnt[i][d] == 1) {
+                            memcpy(drop_out, work, 81);
+                            drop_out[i] = (uint8_t)(d + 1);
+                            if (solve_count(drop_out, 2) == 1) {
+                                work[ib] = vb; work[ia] = va;
+                                return 1;
+                            }
+                        }
+                    }
+                }
+            }
+            work[ib] = vb;
+        }
+        work[ia] = va;
+    }
+    return 0;
+}
+
+static int perturb_alt_sol(const uint8_t *p, uint8_t *out, int k_rem, Rng *r, EnumCtx *ctx) {
+    uint8_t orig_sol[81];
+    solve_one(p, orig_sol);
+    memcpy(out, p, 81);
+    int pos[81], n = 0;
+    for (int i = 0; i < 81; i++) if (out[i]) pos[n++] = i;
+    shuffle(pos, n, r);
+    if (k_rem > n) k_rem = n;
+    for (int k = 0; k < k_rem; k++) out[pos[k]] = 0;
+
+    int ns = solve_enum(out, 120, 8000, ctx, orig_sol, (uint32_t)rnd64(r));
+    if (ns == 1 && !ctx->aborted) return dig_to_minimal(out, r);
+
+    uint8_t target[81];
+    if (ctx->has_alt > 0) memcpy(target, ctx->alt_sol, 81);
+    else if (ns >= 1) memcpy(target, ctx->first_sol, 81);
+    else memcpy(target, orig_sol, 81);
+
+    for (int iter = 0; iter < 12; iter++) {
+        int cands[81], nc = 0;
+        int best_c = -1, best_cnt = 1000000;
+        for (int i = 0; i < 81; i++) {
+            if (out[i]) continue;
+            int c = ctx->cnt[i][target[i] - 1];
+            if (c < ns) {
+                cands[nc++] = i;
+                if (c < best_cnt) { best_cnt = c; best_c = i; }
+            }
+        }
+        if (nc == 0) break;
+        int pick = (rndn(r, 10) < 7 && best_c >= 0) ? best_c : cands[rndn(r, nc)];
+        out[pick] = target[pick];
+        ns = solve_enum(out, 120, 4000, ctx, target, (uint32_t)rnd64(r));
+        if (ns == 1 && !ctx->aborted) break;
+    }
+    if (solve_count(out, 2) != 1) {
+        int emp[81], ne = 0;
+        for (int i = 0; i < 81; i++) if (!out[i]) emp[ne++] = i;
+        shuffle(emp, ne, r);
+        for (int k = 0; k < ne && solve_count(out, 2) != 1; k++) out[emp[k]] = target[emp[k]];
+    }
+    return dig_to_minimal(out, r);
+}
+
+typedef struct { int tid; uint64_t seed; int max_sec; } ThreadArg;
+
+static void worker(void *arg) {
+    ThreadArg *ta = (ThreadArg *)arg;
+    Rng rng;
+    rng_seed(&rng, ta->seed, (uint64_t)ta->tid + 1);
+    EnumCtx ctx;
+    uint64_t steps = 0;
+
+    while (!FOUND_17) {
+        if (host_should_stop()) break;
+
+        uint8_t cur[81];
+        int cur_k;
+
+        // Thread 0 does 30% fresh-grid exploration to keep feeding diverse 18-clue seeds;
+        // other threads prioritize the shared 18-clue pool!
+        int force_fresh = (ta->tid == 0 && rndn(&rng, 10) < 3);
+        int gb = GLOBAL_BEST; int lo = (gb < 81) ? gb : POOL_LO; if (lo < 8) lo = 8; int hi = lo + 1;
+        if (!force_fresh && pool_pop(lo, cur, &rng)) {
+            cur_k = lo;
+        } else if (!force_fresh && pool_pop(hi, cur, &rng)) {
+            cur_k = hi;
+        } else {
+            uint8_t full[81];
+            gen_full_grid(full, &rng);
+            memcpy(cur, full, 81);
+            cur_k = dig_to_minimal(cur, &rng);
+        }
+
+        int stale = 0;
+        while (!FOUND_17 && stale < 20) {
+            if (host_should_stop()) break;
+            steps++;
+            report_puzzle(ta->tid, cur_k, cur, steps);
+
+            if (cur_k == lo) {
+                TOTAL_18_CHECKED++;
+                uint8_t next[81];
+                if (analyze_and_reduce(cur, 18, 250, 4000, 300, 5000, next, 1, &rng, &ctx)) {
+                    int nk = dig_to_minimal(next, &rng);
+                    report_puzzle(ta->tid, nk, next, steps);
+                    if (nk <= 17) break;
+                }
+                // 2 alt-sol perturbations to jump across 1-swap components
+                for (int t = 0; t < 2 && !FOUND_17; t++) {
+                    uint8_t cand[81];
+                    int ck = perturb_alt_sol(cur, cand, 2 + (t & 1), &rng, &ctx);
+                    if (ck <= 17) { report_puzzle(ta->tid, ck, cand, steps); break; }
+                    else if (ck == cur_k) push_pool18(cand, 500, &rng);
+                    else if (ck == cur_k + 1) push_pool19(cand, 500, &rng);
+                }
+                break;
+            } else if (cur_k == hi) {
+                TOTAL_19_CHECKED++;
+                uint8_t next[81];
+                if (analyze_and_reduce(cur, 19, 150, 2500, 150, 2500, next, 1, &rng, &ctx)) {
+                    int nk = dig_to_minimal(next, &rng);
+                    memcpy(cur, next, 81);
+                    cur_k = nk;
+                    stale = 0;
+                    continue;
+                }
+                int improved = 0;
+                for (int t = 0; t < 2; t++) {
+                    uint8_t cand[81];
+                    int ck = perturb_alt_sol(cur, cand, 2 + rndn(&rng, 2), &rng, &ctx);
+                    if (ck < cur_k) {
+                        memcpy(cur, cand, 81);
+                        cur_k = ck; stale = 0; improved = 1;
+                        break;
+                    } else if (ck == cur_k) push_pool19(cand, 500, &rng);
+                }
+                if (!improved) break;
+            } else {
+                uint8_t next[81];
+                if (cur_k <= hi + 3 && analyze_and_reduce(cur, cur_k, 100, 1500, 100, 1500, next, 0, &rng, &ctx)) {
+                    int nk = dig_to_minimal(next, &rng);
+                    memcpy(cur, next, 81);
+                    cur_k = nk; stale = 0;
+                    continue;
+                }
+                int k_rem = (cur_k >= 23) ? (2 + rndn(&rng, 3)) : (2 + rndn(&rng, 2));
+                int ck = perturb_alt_sol(cur, next, k_rem, &rng, &ctx);
+                if (ck < cur_k) { memcpy(cur, next, 81); cur_k = ck; stale = 0; }
+                else if (ck == cur_k && rndn(&rng, 3) == 0) { memcpy(cur, next, 81); stale++; }
+                else stale++;
+            }
+        }
+    }
+}
+
+
+static uint64_t SEARCH_SEED = 1;
+static int SEARCH_TID = 0;
+
+void search_begin(uint32_t seed_lo, uint32_t seed_hi, int tid) {
+    init_tables();
+    memset(GVIS, 0, sizeof(GVIS));
+    FOUND_17 = 0;
+    GLOBAL_BEST = 81;
+    TOTAL_18_CHECKED = 0;
+    TOTAL_19_CHECKED = 0;
+    TOTAL_PAIRS_TESTED = 0;
+    TOTAL_PAIRS_EXACT = 0;
+    for (int i = 0; i < POOL_LEVELS; i++) GPOOLN[i] = 0;
+    POOL_LO = 8;
+    POOL_HI = 9;
+    TARGET_STOP = 0;
+    START_TIME = now_sec();
+    SEARCH_SEED = ((uint64_t)seed_hi << 32) | (uint64_t)seed_lo;
+    SEARCH_TID = tid;
+}
+
+int run_search(uint32_t seed_lo, uint32_t seed_hi, int tid) {
+    search_begin(seed_lo, seed_hi, tid);
+    ThreadArg ta;
+    ta.tid = SEARCH_TID;
+    ta.seed = SEARCH_SEED;
+    ta.max_sec = 0;
+    worker(&ta);
+    return GLOBAL_BEST < 81 ? 1 : 0;
+}
+
+uint8_t *puzzle_ptr(void) { return WIN_PUZZLE; }
+uint8_t *solution_ptr(void) { return WIN_SOL; }
+int best_clues(void) { return GLOBAL_BEST; }

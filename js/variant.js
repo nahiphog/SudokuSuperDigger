@@ -1,0 +1,428 @@
+// Uniqueness checks for diagonal and anti-diagonal Sudoku.
+// A count is complete: there is no node budget that could hide a second solution.
+
+const ALL = 0x1ff;
+const POP = new Uint8Array(512);
+const CTZ = new Uint8Array(512);
+for (let i = 1; i < 512; i++) {
+  let n = 0;
+  let x = i;
+  while (x) {
+    n++;
+    x &= x - 1;
+  }
+  POP[i] = n;
+  CTZ[i] = 31 - Math.clz32(i & -i);
+}
+
+const DIAG = [0, 10, 20, 30, 40, 50, 60, 70, 80];
+const ANTI = [8, 16, 24, 32, 40, 48, 56, 64, 72];
+
+function peersFor(diagonal) {
+  const peers = [];
+  const counts = new Uint8Array(81);
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const b = ((r / 3) | 0) * 3 + ((c / 3) | 0);
+    const list = [];
+    for (let j = 0; j < 81; j++) {
+      if (j === i) continue;
+      const r2 = (j / 9) | 0;
+      const c2 = j % 9;
+      const b2 = ((r2 / 3) | 0) * 3 + ((c2 / 3) | 0);
+      const sameDiag = diagonal && ((r === c && r2 === c2) || (r + c === 8 && r2 + c2 === 8));
+      if (r === r2 || c === c2 || b === b2 || sameDiag) list.push(j);
+    }
+    peers.push(list);
+    counts[i] = list.length;
+  }
+  return peers;
+}
+
+const DIAG_PEERS = peersFor(true);
+const ANTI_PEERS = peersFor(false);
+
+function unitsFor(diagonal) {
+  const units = [];
+  for (let u = 0; u < 9; u++) {
+    const row = [];
+    const col = [];
+    const box = [];
+    for (let k = 0; k < 9; k++) {
+      row.push(u * 9 + k);
+      col.push(k * 9 + u);
+      box.push(((u / 3) | 0) * 27 + (u % 3) * 3 + ((k / 3) | 0) * 9 + (k % 3));
+    }
+    units.push(row, col, box);
+  }
+  if (diagonal) units.push(DIAG.slice(), ANTI.slice());
+  return units;
+}
+
+const DIAG_UNITS = unitsFor(true);
+const ANTI_UNITS = unitsFor(false);
+
+class State {
+  constructor(peers) {
+    this.peers = peers;
+    this.cand = new Uint16Array(81);
+    this.val = new Uint8Array(81);
+    this.solved = 0;
+    this.trailCell = new Int16Array(8192);
+    this.trailCand = new Uint16Array(8192);
+    this.trailAssign = new Uint8Array(8192);
+    this.trailLen = 0;
+    this.queue = new Uint8Array(128);
+  }
+
+  clear() {
+    this.cand.fill(ALL);
+    this.val.fill(0);
+    this.solved = 0;
+    this.trailLen = 0;
+  }
+
+  mark() {
+    return this.trailLen;
+  }
+
+  undo(mark) {
+    while (this.trailLen > mark) {
+      this.trailLen--;
+      const cell = this.trailCell[this.trailLen];
+      this.cand[cell] = this.trailCand[this.trailLen];
+      if (this.trailAssign[this.trailLen]) {
+        this.val[cell] = 0;
+        this.solved--;
+      }
+    }
+  }
+
+  note(cell, assign) {
+    if (this.trailLen >= this.trailCell.length) {
+      const n = this.trailCell.length * 2;
+      const cellArr = new Int16Array(n);
+      const cand = new Uint16Array(n);
+      const assignArr = new Uint8Array(n);
+      cellArr.set(this.trailCell);
+      cand.set(this.trailCand);
+      assignArr.set(this.trailAssign);
+      this.trailCell = cellArr;
+      this.trailCand = cand;
+      this.trailAssign = assignArr;
+    }
+    const i = this.trailLen++;
+    this.trailCell[i] = cell;
+    this.trailCand[i] = this.cand[cell];
+    this.trailAssign[i] = assign;
+  }
+}
+
+function assignCell(s, i, bit) {
+  if (s.val[i]) return s.cand[i] === bit;
+  if ((s.cand[i] & bit) === 0) return false;
+  s.note(i, 1);
+  s.cand[i] = bit;
+  s.val[i] = CTZ[bit] + 1;
+  s.solved++;
+  const q = s.queue;
+  let qh = 0;
+  let qt = 0;
+  q[qt++] = i;
+  while (qh < qt) {
+    const c = q[qh++];
+    const b = s.cand[c];
+    const nb = ~b & ALL;
+    const peers = s.peers[c];
+    for (let k = 0; k < peers.length; k++) {
+      const p = peers[k];
+      let m = s.cand[p];
+      if (m & b) {
+        m &= nb;
+        if (m === 0) return false;
+        if (m !== s.cand[p]) {
+          s.note(p, 0);
+          s.cand[p] = m;
+          if ((m & (m - 1)) === 0 && !s.val[p]) {
+            s.note(p, 1);
+            s.val[p] = CTZ[m] + 1;
+            s.solved++;
+            q[qt++] = p;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function narrow(s, c, mask) {
+  const m = s.cand[c] & mask;
+  if (!m) return false;
+  if (m === s.cand[c]) return true;
+  if ((m & (m - 1)) === 0) return assignCell(s, c, m);
+  s.note(c, 0);
+  s.cand[c] = m;
+  return true;
+}
+
+function antiProp(s) {
+  for (const D of [DIAG, ANTI]) {
+    let placed = 0;
+    for (let k = 0; k < 9; k++) if (s.val[D[k]]) placed |= s.cand[D[k]];
+    const np = POP[placed];
+    if (np > 3) return false;
+    if (np === 3) {
+      for (let k = 0; k < 9; k++) {
+        if (!narrow(s, D[k], placed)) return false;
+      }
+    }
+    for (let bit = 1; bit <= 0x100; bit <<= 1) {
+      if ((placed & bit) === 0) continue;
+      for (let t = 0; t < 3; t++) {
+        let present = 0;
+        let where = -1;
+        let nw = 0;
+        for (let k = 0; k < 3; k++) {
+          const c = D[3 * t + k];
+          if (s.val[c]) {
+            if (s.cand[c] === bit) present = 1;
+          } else if (s.cand[c] & bit) {
+            nw++;
+            where = c;
+          }
+        }
+        if (present) continue;
+        if (nw === 0) return false;
+        if (nw === 1 && !assignCell(s, where, bit)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function propagate(s, units, anti) {
+  for (;;) {
+    const beforeSolved = s.solved;
+    const before = s.cand.slice();
+    if (anti && !antiProp(s)) return false;
+    let changed = 0;
+    for (const unit of units) {
+      let once = 0;
+      let twice = 0;
+      let done = 0;
+      for (const c of unit) {
+        const m = s.cand[c];
+        if (s.val[c]) done |= m;
+        else {
+          twice |= once & m;
+          once |= m;
+        }
+      }
+      if (((done | once) & ALL) !== ALL) return false;
+      let singles = once & ~twice & ~done & ALL;
+      while (singles) {
+        const low = singles & -singles;
+        singles &= singles - 1;
+        for (const c of unit) {
+          if (!s.val[c] && s.cand[c] & low) {
+            if (!assignCell(s, c, low)) return false;
+            changed = 1;
+            break;
+          }
+        }
+      }
+    }
+    if (anti) {
+      if (s.solved === beforeSolved && equalCand(before, s.cand)) return true;
+    } else if (!changed || s.solved === 81) {
+      return true;
+    }
+  }
+}
+
+function equalCand(a, b) {
+  for (let i = 0; i < 81; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function chooseCell(s) {
+  let best = -1;
+  let bestn = 10;
+  for (let i = 0; i < 81; i++) {
+    if (!s.val[i]) {
+      const n = POP[s.cand[i]];
+      if (n < bestn) {
+        bestn = n;
+        best = i;
+        if (n === 2) break;
+      }
+    }
+  }
+  return best;
+}
+
+function countRec(s, units, anti, limit) {
+  const mark = s.mark();
+  if (!propagate(s, units, anti)) {
+    s.undo(mark);
+    return 0;
+  }
+  if (s.solved === 81) {
+    s.undo(mark);
+    return 1;
+  }
+  const best = chooseCell(s);
+  let m = s.cand[best];
+  let cnt = 0;
+  while (m) {
+    const bit = m & -m;
+    m &= m - 1;
+    const branch = s.mark();
+    if (assignCell(s, best, bit)) {
+      cnt += countRec(s, units, anti, limit - cnt);
+      if (cnt >= limit) {
+        s.undo(branch);
+        s.undo(mark);
+        return cnt;
+      }
+    }
+    s.undo(branch);
+  }
+  s.undo(mark);
+  return cnt;
+}
+
+function initState(s, puzzle) {
+  s.clear();
+  for (let i = 0; i < 81; i++) {
+    if (puzzle[i] && !assignCell(s, i, 1 << (puzzle[i] - 1))) return false;
+  }
+  return true;
+}
+
+function findOne(s, units, anti, out) {
+  if (!propagate(s, units, anti)) return false;
+  if (s.solved === 81) {
+    out.set(s.val);
+    return true;
+  }
+  const best = chooseCell(s);
+  let m = s.cand[best];
+  while (m) {
+    const bit = m & -m;
+    m &= m - 1;
+    const branch = s.mark();
+    if (assignCell(s, best, bit) && findOne(s, units, anti, out)) {
+      s.undo(branch);
+      return true;
+    }
+    s.undo(branch);
+  }
+  return false;
+}
+
+export function clueCount(puzzle) {
+  let n = 0;
+  for (let i = 0; i < 81; i++) if (puzzle[i]) n++;
+  return n;
+}
+
+export function puzzleToString(puzzle) {
+  let s = "";
+  for (let i = 0; i < 81; i++) s += puzzle[i] ? String(puzzle[i]) : ".";
+  return s;
+}
+
+export function stringToPuzzle(text) {
+  if (typeof text !== "string" || text.length !== 81) throw new Error("Puzzle string must be 81 characters");
+  const puzzle = new Uint8Array(81);
+  for (let i = 0; i < 81; i++) {
+    const ch = text[i];
+    if (ch === "." || ch === "0") puzzle[i] = 0;
+    else if (ch >= "1" && ch <= "9") puzzle[i] = ch.charCodeAt(0) - 48;
+    else throw new Error("Invalid puzzle character");
+  }
+  return puzzle;
+}
+
+function diagonalOk(grid) {
+  for (const D of [DIAG, ANTI]) {
+    let seen = 0;
+    for (const c of D) {
+      const bit = 1 << (grid[c] - 1);
+      if (seen & bit) return false;
+      seen |= bit;
+    }
+    if (POP[seen] !== 9) return false;
+  }
+  return true;
+}
+
+function antiOk(grid) {
+  for (const D of [DIAG, ANTI]) {
+    const masks = [0, 0, 0];
+    for (let t = 0; t < 3; t++) {
+      for (let k = 0; k < 3; k++) masks[t] |= 1 << (grid[D[3 * t + k]] - 1);
+    }
+    if (masks[0] !== masks[1] || masks[1] !== masks[2]) return false;
+    if (POP[masks[0]] !== 3) return false;
+  }
+  return true;
+}
+
+function classicOk(grid) {
+  const units = unitsFor(false);
+  for (const unit of units) {
+    let seen = 0;
+    for (const c of unit) {
+      const d = grid[c];
+      if (d < 1 || d > 9) return false;
+      const bit = 1 << (d - 1);
+      if (seen & bit) return false;
+      seen |= bit;
+    }
+  }
+  return true;
+}
+
+export function solutionFits(variant, puzzle, solution) {
+  if (!classicOk(solution)) return false;
+  if (variant === "diagonal" && !diagonalOk(solution)) return false;
+  if (variant === "anti" && !antiOk(solution)) return false;
+  for (let i = 0; i < 81; i++) {
+    if (puzzle[i] && puzzle[i] !== solution[i]) return false;
+  }
+  return true;
+}
+
+export function verifyVariant(variant, puzzle) {
+  const diagonal = variant === "diagonal";
+  const anti = variant === "anti";
+  const peers = diagonal ? DIAG_PEERS : ANTI_PEERS;
+  const units = diagonal ? DIAG_UNITS : ANTI_UNITS;
+  const state = new State(peers);
+  const clues = clueCount(puzzle);
+  if (!initState(state, puzzle)) {
+    return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
+  }
+  const solutions = countRec(state, units, anti, 2);
+  let solution = null;
+  if (solutions === 1) {
+    solution = new Uint8Array(81);
+    state.clear();
+    initState(state, puzzle);
+    if (!findOne(state, units, anti, solution) || !solutionFits(variant, puzzle, solution)) {
+      return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
+    }
+  }
+  return {
+    clues,
+    solutions,
+    unique: solutions === 1,
+    complete: true,
+    solution,
+    ok: solutions === 1 && solution !== null,
+  };
+}
