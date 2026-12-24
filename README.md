@@ -1,4 +1,4 @@
-# Seventeen
+# Sudoku Super digger
 
 A small website that searches for Sudoku puzzles from scratch in the browser.
 
