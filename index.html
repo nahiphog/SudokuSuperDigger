@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Seventeen — 17-clue Sudoku</title>
+    <meta
+      name="description"
+      content="Generate classic 9×9 Sudoku puzzles with 17 clues and a unique solution, searched from scratch in your browser."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <p class="eyebrow">Classic 9×9</p>
+      <h1>Seventeen</h1>
+      <p class="lede">
+        Each generator searches from a random completed grid until it finds a
+        puzzle with exactly 17 clues and one solution. Nothing is drawn from a
+        stored catalogue. A search often takes between half a minute and two minutes.
+      </p>
+    </header>
+
+    <main>
+      <section class="toolbar" aria-label="Generator controls">
+        <button type="button" id="add-button" class="btn btn-secondary">Add button</button>
+        <p class="hint">Added buttons stay in this browser.</p>
+      </section>
+
+      <section id="generators" class="generators" aria-live="polite"></section>
+    </main>
+
+    <footer>
+      <p>
+        A shown puzzle is displayed only after the page recounts its clues and
+        confirms a single solution.
+      </p>
+    </footer>
+
+    <template id="generator-template">
+      <article class="card">
+        <div class="card-head">
+          <h2 class="card-title">Generator</h2>
+          <button type="button" class="btn btn-ghost remove-button" hidden>Remove</button>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary generate-button">
+            Generate 17-clue puzzle
+          </button>
+          <button type="button" class="btn btn-secondary cancel-button" hidden>Cancel</button>
+        </div>
+        <div class="progress" hidden>
+          <div class="progress-bar" aria-hidden="true"><span></span></div>
+          <p class="progress-text">Searching…</p>
+        </div>
+        <p class="status" role="status"></p>
+        <div class="result" hidden>
+          <div class="grid" role="grid" aria-label="Sudoku puzzle"></div>
+          <label class="toggle">
+            <input type="checkbox" class="solution-toggle" />
+            Show solution
+          </label>
+          <p class="string-label">81-character string</p>
+          <div class="string-row">
+            <code class="puzzle-string"></code>
+            <button type="button" class="btn btn-secondary copy-button">Copy</button>
+          </div>
+          <p class="verify"></p>
+          <p class="timing"></p>
+        </div>
+      </article>
+    </template>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
