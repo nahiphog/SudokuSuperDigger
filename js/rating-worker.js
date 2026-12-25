@@ -1,5 +1,10 @@
 /* Rating worker. Loads the diagonalize-my-sudoku engine and rates one puzzle at a time. */
-importScripts("./rating/simulation-worker.js");
+importScripts(
+  "./rating/simulation-worker.js",
+  "./rating/gattai-remote-pairs.js",
+  "./rating/gattai-phistomefel-ring.js",
+  "./rating/gattai-rater.js"
+);
 
 function gridFromString(text) {
   return Array.from({ length: 9 }, (_, r) =>
@@ -14,9 +19,10 @@ self.onmessage = (event) => {
   const msg = event.data || {};
   if (msg.type !== "rate") return;
   try {
-    const puzzle = gridFromString(msg.puzzle);
-    const solution = gridFromString(msg.solution);
-    const rated = Vt(puzzle, solution, Gt(msg.mode), {});
+    const rated =
+      msg.mode === "gattai"
+        ? rateGattai(msg.puzzle, msg.solution)
+        : Vt(gridFromString(msg.puzzle), gridFromString(msg.solution), Gt(msg.mode), {});
     self.postMessage({
       type: "rated",
       id: msg.id,

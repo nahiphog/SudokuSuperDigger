@@ -63,6 +63,12 @@
           </div>
         </div>
         <div class="chooser-group">
+          <p class="chooser-label">Overlapping</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="gattai" aria-pressed="false">Gattai</button>
+          </div>
+        </div>
+        <div class="chooser-group">
           <p class="chooser-label">Miscellaneous</p>
           <div class="chooser-buttons">
             <button type="button" class="btn btn-secondary" data-variant="sums" aria-pressed="false">Symmetric Sums</button>
@@ -111,10 +117,10 @@
               <div class="grid" id="solution-grid" role="grid" aria-label="Solution"></div>
             </figure>
           </div>
-          <p class="string-label">81-character string</p>
+          <p class="string-label" id="string-label">81-character string</p>
           <div class="string-row">
             <code class="puzzle-string" id="puzzle-string"></code>
-            <button type="button" class="btn btn-secondary" id="copy-text-button">Copy text</button>
+            <button type="button" class="btn btn-secondary" id="copy-text-button">Copy 81-char string</button>
             <button type="button" class="btn btn-secondary" id="copy-image-button">Copy image</button>
           </div>
           <p class="verify" id="verify"></p>

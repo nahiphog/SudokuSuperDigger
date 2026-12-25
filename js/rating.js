@@ -22,6 +22,7 @@ export const RATING_MODE = {
   "anti-windoku": "anti-windoku",
   "non-consecutive": "non-consecutive",
   "disjoint-groups": "disjoint-groups",
+  gattai: "gattai",
 };
 
 export function ratingMode(variant) {

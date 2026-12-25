@@ -6,9 +6,18 @@ import {
   copyText,
   flashButton,
   markKind,
+  renderGattaiPuzzleGrid,
+  renderGattaiSolutionGrid,
   renderPuzzleGrid,
   renderSolutionGrid,
 } from "./board.js";
+import {
+  gattaiClueCount,
+  gattaiClueSplit,
+  gattaiPuzzleToString,
+  gattaiStringToPuzzle,
+  verifyGattai,
+} from "./gattai.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -27,6 +36,7 @@ const panel = {
   copyText: document.getElementById("copy-text-button"),
   copyImage: document.getElementById("copy-image-button"),
   verify: document.getElementById("verify"),
+  stringLabel: document.getElementById("string-label"),
   rules: document.getElementById("rules"),
   title: document.getElementById("search-title"),
   workers: [],
@@ -222,7 +232,39 @@ const copy = {
     rules:
       "Normal sudoku rules apply. Also, cells in the same relative position of each 3×3 box form a disjoint group, which must contain the digits 1-9 without repeats.",
   },
+  gattai: {
+    eyebrow: "Overlapping",
+    title: "Gattai search",
+    lede:
+      "Search for a Gattai Sudoku with as few givens as possible. Two 9×9 grids share a 6×6 center. The search keeps going until you press Stop.",
+    rules:
+      "Two overlapping 9×9 Sudoku grids sharing a 6×6 center (126 active cells). Normal sudoku rules apply independently to both 9×9 grids.",
+  },
 };
+
+function clueCap() {
+  return variant === "gattai" ? 126 : 81;
+}
+
+function boardLength() {
+  return variant === "gattai" ? 144 : 81;
+}
+
+function parseBoard(text) {
+  return variant === "gattai" ? gattaiStringToPuzzle(text) : stringToPuzzle(text);
+}
+
+function boardString(puzzle) {
+  return variant === "gattai" ? gattaiPuzzleToString(puzzle) : puzzleToString(puzzle);
+}
+
+function countBoardClues(puzzle) {
+  return variant === "gattai" ? gattaiClueCount(puzzle) : clueCount(puzzle);
+}
+
+function hasBest() {
+  return best < clueCap();
+}
 
 function workerCount() {
   const n = navigator.hardwareConcurrency || 2;
@@ -246,6 +288,7 @@ function markDiagonals() {
 }
 
 function verifyPuzzle(puzzle) {
+  if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "classic") {
     const result = verifyUnique(puzzle);
     result.ok = Boolean(result.complete && result.unique && result.solution);
@@ -278,12 +321,19 @@ function renderBreakthroughs() {
 }
 
 function showBoard(puzzleStr, check, rating) {
-  const puzzle = stringToPuzzle(puzzleStr);
+  const puzzle = parseBoard(puzzleStr);
   panel.puzzle = puzzle;
   panel.solution = check.solution;
-  renderPuzzleGrid(panel.puzzleGrid, puzzle, markDiagonals());
-  renderSolutionGrid(panel.solutionGrid, puzzle, check.solution, markDiagonals());
-  panel.clueCount.textContent = `${check.clues} clues`;
+  if (variant === "gattai") {
+    renderGattaiPuzzleGrid(panel.puzzleGrid, puzzle);
+    renderGattaiSolutionGrid(panel.solutionGrid, puzzle, check.solution);
+    const split = gattaiClueSplit(puzzle);
+    panel.clueCount.textContent = `${check.clues} clues · Grid 1 ${split.g1} · overlap ${split.overlap} · Grid 2 ${split.g2}`;
+  } else {
+    renderPuzzleGrid(panel.puzzleGrid, puzzle, markDiagonals());
+    renderSolutionGrid(panel.solutionGrid, puzzle, check.solution, markDiagonals());
+    panel.clueCount.textContent = `${check.clues} clues`;
+  }
   panel.difficulty.textContent = formatRating(rating.rating, rating.score);
   panel.puzzleString.textContent = puzzleStr;
   panel.verify.textContent =
@@ -355,7 +405,7 @@ function ensureRatingWorkers() {
 }
 
 function trimEqualClueQueue() {
-  if (best >= 81) return;
+  if (!hasBest()) return;
   const pending = ratingQueue.filter((job) => !job.inFlight && job.clues === best);
   const extra = pending.length - EQUAL_CLUE_QUEUE_CAP;
   if (extra <= 0) return;
@@ -367,7 +417,7 @@ function nextRatingJob() {
   let chosen = null;
   for (const job of ratingQueue) {
     if (job.inFlight || job.gen !== searchGen) continue;
-    if (best < 81 && job.clues > best) continue;
+    if (hasBest() && job.clues > best) continue;
     if (!chosen || job.clues < chosen.clues || (job.clues === chosen.clues && job.id < chosen.id)) {
       chosen = job;
     }
@@ -378,7 +428,7 @@ function nextRatingJob() {
 function pumpRating() {
   ensureRatingWorkers();
   ratingInFlight = ratingWorkers.filter((worker) => worker.jobId).length;
-  ratingQueue = ratingQueue.filter((job) => job.gen === searchGen && (job.inFlight || best >= 81 || job.clues <= best));
+  ratingQueue = ratingQueue.filter((job) => job.gen === searchGen && (job.inFlight || !hasBest() || job.clues <= best));
   while (ratingInFlight < ratingWorkers.length) {
     const next = nextRatingJob();
     if (!next) return;
@@ -401,11 +451,11 @@ function considerRated(job) {
   if (job.gen !== searchGen) return;
   let puzzle;
   try {
-    puzzle = stringToPuzzle(job.puzzle);
+    puzzle = parseBoard(job.puzzle);
   } catch {
     return;
   }
-  const current = best < 81 ? { clues: best, score: bestScore } : null;
+  const current = hasBest() ? { clues: best, score: bestScore } : null;
   const wouldShow = shouldDisplay({ clues: job.clues, score: job.score }, current);
   if (!wouldShow) {
     console.info(
@@ -423,7 +473,7 @@ function considerRated(job) {
     return;
   }
   const check = verifyPuzzle(puzzle);
-  const clues = clueCount(puzzle);
+  const clues = countBoardClues(puzzle);
   const accepted = Boolean(check.ok && check.solution && clues === job.clues);
   console.info(
     "rating-candidate",
@@ -440,8 +490,8 @@ function considerRated(job) {
   if (!accepted) return;
   if (
     typeof job.solution === "string" &&
-    job.solution.length === 81 &&
-    puzzleToString(check.solution) !== job.solution
+    job.solution.length === boardLength() &&
+    boardString(check.solution) !== job.solution
   ) {
     return;
   }
@@ -483,7 +533,7 @@ function maybeFinishStop() {
   if (!pendingStop) return;
   if (ratingInFlight || ratingQueue.some((job) => job.gen === searchGen)) return;
   const kept =
-    best < 81
+    hasBest()
       ? ` Best so far: ${best} clues, ${formatRating(steps[steps.length - 1].rating, bestScore)}.`
       : "";
   finishSearch(`Search stopped.${kept}`);
@@ -492,22 +542,22 @@ function maybeFinishStop() {
 function updateProgress() {
   const elapsed = formatElapsed(Date.now() - started);
   const bestText =
-    best < 81 ? `${best} clues, ${formatRating(steps[steps.length - 1].rating, bestScore)}` : "starting";
+    hasBest() ? `${best} clues, ${formatRating(steps[steps.length - 1].rating, bestScore)}` : "starting";
   panel.progressText.textContent = `Searching… ${elapsed} · best so far ${bestText}`;
 }
 
 function acceptPuzzle(msg) {
   if (settled || pendingStop) return;
-  if (typeof msg.puzzle !== "string" || msg.puzzle.length !== 81) return;
+  if (typeof msg.puzzle !== "string" || msg.puzzle.length !== boardLength()) return;
   let puzzle;
   try {
-    puzzle = stringToPuzzle(msg.puzzle);
+    puzzle = parseBoard(msg.puzzle);
   } catch {
     return;
   }
-  const clues = clueCount(puzzle);
+  const clues = countBoardClues(puzzle);
   if (clues !== msg.clues || clues > best) return;
-  if (typeof msg.solution !== "string" || msg.solution.length !== 81) return;
+  if (typeof msg.solution !== "string" || msg.solution.length !== boardLength()) return;
   if (seenPuzzles.has(msg.puzzle)) return;
   seenPuzzles.add(msg.puzzle);
   const id = ++ratingSeq;
@@ -530,7 +580,7 @@ function startSearch() {
   searchGen += 1;
   settled = false;
   pendingStop = "";
-  best = 81;
+  best = clueCap();
   bestScore = Infinity;
   steps = [];
   seenPuzzles.clear();
@@ -591,6 +641,16 @@ function showVariant(next) {
   panel.times.replaceChildren();
   panel.status.textContent = "";
   panel.difficulty.textContent = "";
+  const gattai = variant === "gattai";
+  panel.stringLabel.textContent = gattai ? "144-character string" : "81-character string";
+  panel.copyText.textContent = gattai ? "Copy 144-char string" : "Copy 81-char string";
+  panel.copyText.dataset.label = panel.copyText.textContent;
+  panel.puzzleGrid.classList.toggle("gattai", gattai);
+  panel.solutionGrid.classList.toggle("gattai", gattai);
+  if (!gattai) {
+    panel.puzzleGrid.classList.remove("gattai");
+    panel.solutionGrid.classList.remove("gattai");
+  }
   for (const button of chooser.querySelectorAll("button")) {
     const on = button.dataset.variant === variant;
     button.setAttribute("aria-pressed", on ? "true" : "false");
@@ -621,7 +681,13 @@ panel.copyText.addEventListener("click", async () => {
 panel.copyImage.addEventListener("click", async () => {
   if (!panel.puzzle) return;
   try {
-    const result = await copyGridImage(panel.puzzle, null, markDiagonals(), `${variant}-puzzle.png`);
+    const result = await copyGridImage(
+      panel.puzzle,
+      variant === "gattai" ? panel.solution : null,
+      markDiagonals(),
+      `${variant}-puzzle.png`,
+      variant === "gattai"
+    );
     if (result.copied) flashButton(panel.copyImage, "Copied");
     else {
       panel.status.textContent =

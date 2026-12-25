@@ -1,5 +1,6 @@
 import { puzzleToString, verifyUnique } from "./solver.js";
 import { clueCount, verifyVariant } from "./variant.js";
+import { gattaiClueCount, gattaiPuzzleToString, verifyGattai } from "./gattai.js";
 
 let stop = false;
 
@@ -8,6 +9,7 @@ function post(msg) {
 }
 
 function wasmFile(variant) {
+  if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
   if (variant === "anti") return "search_anti.wasm";
   if (variant === "queen") return "search_queen.wasm";
@@ -33,6 +35,7 @@ function wasmFile(variant) {
 }
 
 function checkPuzzle(variant, puzzle) {
+  if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "classic") {
     const result = verifyUnique(puzzle);
     result.ok = Boolean(result.complete && result.unique && result.solution);
@@ -68,20 +71,22 @@ async function loadWasm(variant, onBreakthrough) {
   return instance;
 }
 
-function readGrid(instance, ptr) {
+function readGrid(instance, ptr, length) {
   const mem = new Uint8Array(instance.exports.memory.buffer);
-  return mem.slice(ptr, ptr + 81);
+  return mem.slice(ptr, ptr + length);
 }
 
 async function search(variant, seed, tid) {
   stop = false;
   let instance;
-  let best = 81;
+  const gattai = variant === "gattai";
+  const length = gattai ? 144 : 81;
+  let best = gattai ? 126 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
-    const puzzle = readGrid(inst, inst.exports.puzzle_ptr());
-    const text = puzzleToString(puzzle);
+    const puzzle = readGrid(inst, inst.exports.puzzle_ptr(), length);
+    const text = gattai ? gattaiPuzzleToString(puzzle) : puzzleToString(puzzle);
     if (clues > best) return;
     if (text === lastText) return;
     let check;
@@ -90,14 +95,15 @@ async function search(variant, seed, tid) {
     } catch {
       return;
     }
-    if (!check.ok || clueCount(puzzle) !== clues || !check.solution) return;
+    const counted = gattai ? gattaiClueCount(puzzle) : clueCount(puzzle);
+    if (!check.ok || counted !== clues || !check.solution) return;
     if (clues < best) best = clues;
     lastText = text;
     post({
       type: "puzzle",
       clues,
       puzzle: text,
-      solution: puzzleToString(check.solution),
+      solution: gattai ? gattaiPuzzleToString(check.solution) : puzzleToString(check.solution),
     });
   });
 

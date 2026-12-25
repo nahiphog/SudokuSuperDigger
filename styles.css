@@ -360,6 +360,48 @@ footer,
   margin: 0 auto;
 }
 
+.grid.gattai {
+  width: min(100%, 480px);
+  grid-template-columns: repeat(12, 1fr);
+  border: 0;
+  background: transparent;
+}
+
+.grid.gattai .cell,
+.grid.gattai .cell:nth-child(n) {
+  font-size: clamp(0.72rem, 2.6vw, 1.05rem);
+  background: #fff;
+  border-right: 1px solid #e4dccf;
+  border-bottom: 1px solid #e4dccf;
+  border-left: 0;
+  border-top: 0;
+}
+
+.grid.gattai .cell.inactive {
+  background: transparent;
+  border: 0;
+}
+
+.grid.gattai .cell.overlap {
+  background: #f4efe4;
+}
+
+.grid.gattai .cell.edge-right {
+  border-right: 2.5px solid var(--thick);
+}
+
+.grid.gattai .cell.edge-bottom {
+  border-bottom: 2.5px solid var(--thick);
+}
+
+.grid.gattai .cell.edge-left {
+  border-left: 2.5px solid var(--thick);
+}
+
+.grid.gattai .cell.edge-top {
+  border-top: 2.5px solid var(--thick);
+}
+
 .cell {
   aspect-ratio: 1;
   display: grid;
