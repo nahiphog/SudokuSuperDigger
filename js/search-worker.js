@@ -62,13 +62,13 @@ async function search(variant, seed, tid) {
   stop = false;
   let instance;
   let best = 81;
-  let lastSame = 0;
+  let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
     const puzzle = readGrid(inst, inst.exports.puzzle_ptr());
     const text = puzzleToString(puzzle);
     if (clues > best) return;
-    if (clues === best && Date.now() - lastSame < 2000) return;
+    if (text === lastText) return;
     let check;
     try {
       check = checkPuzzle(variant, puzzle);
@@ -77,7 +77,7 @@ async function search(variant, seed, tid) {
     }
     if (!check.ok || clueCount(puzzle) !== clues || !check.solution) return;
     if (clues < best) best = clues;
-    else lastSame = Date.now();
+    lastText = text;
     post({
       type: "puzzle",
       clues,

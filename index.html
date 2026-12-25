@@ -69,6 +69,7 @@
         </div>
         <div class="result" id="result" hidden>
           <p class="clue-count" id="clue-count"></p>
+          <p class="difficulty" id="difficulty"></p>
           <div class="boards">
             <figure class="board">
               <figcaption>Puzzle</figcaption>
@@ -92,8 +93,10 @@
 
     <footer>
       <p>
-        A shown puzzle is displayed only after the page recounts its clues and
-        confirms a single solution under the chosen rules. One search runs at a time.
+        A shown puzzle is displayed only after the page recounts its clues,
+        confirms a single solution under the chosen rules, and rates its difficulty.
+        A board with the same number of clues replaces the current board only when
+        its difficulty score is strictly lower. One search runs at a time.
       </p>
     </footer>
 

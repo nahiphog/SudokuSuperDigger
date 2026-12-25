@@ -16,11 +16,13 @@ The site does not store or download a catalogue of known puzzles. Every puzzle i
 
 Choose **Classic**, **Diagonal**, **Anti-diagonal**, **Queen**, **Dutch flatmates**, **Pole Position**, or **Symmetric Sums**, then press **Generate puzzle**. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
 
-Each time the search finds a puzzle with fewer clues than the best so far, the page records a breakthrough. The clue counts are shown as a chain, such as `21→20→19→18`, with the elapsed time of each step.
+Each produced grid is rated with the same difficulty engine used by Diagonalize My Sudoku, with Empty Rectangle enabled. The rating is a tier and a score, such as `Hard (442)`. The page shows a new board only when it has fewer clues than the board on screen, or when it has the same number of clues and a strictly lower difficulty score. A board with fewer clues replaces the current board even if its score is higher. A board with the same clue count and an equal or higher score is left aside.
 
-The page shows one board: the best puzzle found so far. It is drawn as a puzzle grid, with the completed solution beside it, and as an 81-character string with `.` for empty cells. In the solution grid, clue cells are black and cells filled in to complete the grid are blue. **Copy text** copies the 81-character string. **Copy image** copies the puzzle grid as a PNG. If the browser cannot put an image on the clipboard, the page downloads the image and says so.
+Each time the displayed board changes, the page records that grid in the history list, with its clue count, difficulty rating, and elapsed time. Clue-count reductions are also shown as a chain, such as `21→20→19→18`.
 
-A shown puzzle is displayed only after the page recounts its clues and confirms a single solution under the chosen rules.
+The page shows one board: the best puzzle found so far. It is drawn as a puzzle grid, with the completed solution beside it, and as an 81-character string with `.` for empty cells. In the solution grid, clue cells are black and cells filled in to complete the grid are blue. The difficulty rating is shown with the board. **Copy text** copies the 81-character string. **Copy image** copies the puzzle grid as a PNG. If the browser cannot put an image on the clipboard, the page downloads the image and says so.
+
+A shown puzzle is displayed only after the page recounts its clues, confirms a single solution under the chosen rules, and rates its difficulty.
 
 In three-minute browser runs on this machine, the best boards were 17 clues for Classic, 13 for Diagonal, 11 for Anti-diagonal, and 16 for Queen. Each search was still running at three minutes and stopped only when Stop was pressed. A Dutch flatmates browser run reached 13 clues at 0.92 s, with the chain `18→17→15→14→13`, and was still searching at 91 s when Stop was pressed. A Pole Position browser run reached 8 clues at 17.1 s, with the chain `13→12→11→10→9→8`, and was still searching at 100.6 s when Stop was pressed. A Symmetric Sums browser run reached 9 clues at 0.73 s, with the chain `12→11→10→9`, and was still searching at 100.4 s when Stop was pressed. The searches are random, so another run can take a different path.
 
@@ -37,7 +39,9 @@ The browser runs the searches compiled to WebAssembly, with one worker per proce
 
 Solution enumeration used during the search can stop early if it hits a solution cap or a node budget. An early stop is treated as incomplete. Counts from an incomplete enumeration are never used to claim that a cell and digit are unique. The separate uniqueness check used before a puzzle is shown, and before a changed puzzle is kept, counts solutions with no node budget.
 
-Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules.
+Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules. The search also reports newly found distinct puzzles that match the current best clue count, so the page can keep the easier one. Rating runs in a separate worker, using the matching variant rules for Classic, Diagonal, Anti-diagonal, Queen, Dutch flatmates, Pole Position, and Symmetric Sums.
+
+The rating engine is an adapted derivative of sudokUI's GPL-3.0 Sudoku rating engine. See `LICENSE.reference`.
 
 ## Run locally
 
@@ -52,6 +56,7 @@ Then open `http://127.0.0.1:4173`.
 ```bash
 node test/oracle.mjs
 node test/variant-oracle.mjs
+node test/rating.mjs
 node test/variant-wasm.mjs queen 20000
 node test/variant-wasm.mjs dutch 20000
 node test/variant-wasm.mjs pole 20000

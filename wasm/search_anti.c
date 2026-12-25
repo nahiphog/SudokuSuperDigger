@@ -486,17 +486,46 @@ static int clues_now(const uint8_t *p) {
     return n;
 }
 
+
+#define EMIT_CAP 192
+static uint64_t EMIT_HASH[EMIT_CAP];
+static int EMIT_N;
+static int EMIT_AT;
+
+static int emit_seen(uint64_t h) {
+    for (int i = 0; i < EMIT_N; i++) if (EMIT_HASH[i] == h) return 1;
+    return 0;
+}
+static void emit_remember(uint64_t h) {
+    if (emit_seen(h)) return;
+    if (EMIT_N < EMIT_CAP) EMIT_HASH[EMIT_N++] = h;
+    else {
+        EMIT_HASH[EMIT_AT] = h;
+        EMIT_AT = (EMIT_AT + 1) % EMIT_CAP;
+    }
+}
+static void emit_reset(void) {
+    EMIT_N = 0;
+    EMIT_AT = 0;
+}
+
 static void report_puzzle(int tid, int clues, const uint8_t *p, uint64_t steps) {
     (void)tid;
     (void)steps;
     clues = clues_now(p);
     if (solve_count(p, 2) != 1) return;
     if (clues > GLOBAL_BEST) return;
+    uint64_t emit_hash = hash_puzzle(p);
+    if (clues == GLOBAL_BEST && emit_seen(emit_hash)) {
+        royle_remember(p, clues);
+        return;
+    }
     if (clues < GLOBAL_BEST) GLOBAL_BEST = clues;
     uint8_t sol[81];
     if (!solve_one(p, sol)) return;
     memcpy(WIN_PUZZLE, p, 81);
     memcpy(WIN_SOL, sol, 81);
+    emit_remember(emit_hash);
     host_breakthrough(clues, (int)((now_sec() - START_TIME) * 1000.0));
     royle_remember(p, clues);
 }
@@ -889,6 +918,7 @@ void search_begin(uint32_t seed_lo, uint32_t seed_hi, int tid) {
     memset(GVIS, 0, sizeof(GVIS));
     FOUND_17 = 0;
     GLOBAL_BEST = 81;
+    emit_reset();
     TOTAL_18_CHECKED = 0;
     TOTAL_19_CHECKED = 0;
     TOTAL_PAIRS_TESTED = 0;

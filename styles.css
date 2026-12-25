@@ -65,6 +65,7 @@ footer,
 .status,
 .timing,
 .verify,
+.difficulty,
 .progress-text,
 .string-label {
   font-family: "Avenir Next", "Segoe UI", sans-serif;
@@ -161,9 +162,17 @@ footer,
 }
 
 .clue-count {
+  margin: 0 0 4px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.difficulty {
   margin: 0 0 10px;
   text-align: center;
   font-weight: 700;
+  color: var(--accent);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
 }
 
 .cell.marked {
