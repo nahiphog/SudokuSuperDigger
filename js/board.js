@@ -104,14 +104,57 @@ export function renderGattaiSolutionGrid(gridEl, puzzle, solution) {
   }
 }
 
+function decorateClassic16Cell(cell, index) {
+  const row = (index / 16) | 0;
+  const column = index % 16;
+  if (column === 0) cell.classList.add("edge-left");
+  if (column === 15 || column % 4 === 3) cell.classList.add("edge-right");
+  if (row === 0) cell.classList.add("edge-top");
+  if (row === 15 || row % 4 === 3) cell.classList.add("edge-bottom");
+}
+
+export function renderClassic16PuzzleGrid(gridEl, puzzle) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle");
+  gridEl.classList.add("classic16");
+  for (let i = 0; i < 256; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateClassic16Cell(cell, i);
+    if (puzzle[i]) {
+      cell.textContent = String(puzzle[i]);
+      cell.classList.add("given");
+    }
+    gridEl.appendChild(cell);
+  }
+}
+
+export function renderClassic16SolutionGrid(gridEl, puzzle, solution) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle");
+  gridEl.classList.add("classic16");
+  for (let i = 0; i < 256; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateClassic16Cell(cell, i);
+    cell.textContent = String(solution[i]);
+    cell.classList.add(puzzle[i] ? "given" : "filled");
+    gridEl.appendChild(cell);
+  }
+}
+
 export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   const slide = variant === "gattai";
   const rect = variant === "gattai-rectangle";
+  const wide = variant === "classic-16";
   const marked = markKind(variant);
   gridEl.classList.toggle("gattai", slide || rect);
   gridEl.classList.toggle("rectangle", rect);
+  gridEl.classList.toggle("classic16", wide);
   gridEl.replaceChildren();
-  const length = slide ? 144 : rect ? 108 : 81;
+  const length = slide ? 144 : rect ? 108 : wide ? 256 : 81;
   for (let i = 0; i < length; i++) {
     const cell = document.createElement("div");
     cell.className = "cell";
@@ -119,6 +162,7 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
     cell.setAttribute("role", "gridcell");
     if (slide) decorateGattaiCell(cell, i);
     else if (rect) decorateRectCell(cell, i);
+    else if (wide) decorateClassic16Cell(cell, i);
     else {
       const mark = markClass(marked, i);
       if (mark) cell.classList.add(mark);
@@ -136,7 +180,7 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
 }
 
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
-  gridEl.classList.remove("gattai", "rectangle");
+  gridEl.classList.remove("gattai", "rectangle", "classic16");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -153,7 +197,7 @@ export function renderPuzzleGrid(gridEl, puzzle, marked) {
 }
 
 export function renderSolutionGrid(gridEl, puzzle, solution, marked) {
-  gridEl.classList.remove("gattai", "rectangle");
+  gridEl.classList.remove("gattai", "rectangle", "classic16");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -437,13 +481,83 @@ export function rectPngBlob(puzzle, solution) {
   });
 }
 
+function drawClassic16Grid(ctx, puzzle, solution, originX, originY, size) {
+  const cell = size / 16;
+  for (let i = 0; i < 256; i++) {
+    const row = (i / 16) | 0;
+    const column = i % 16;
+    const x = originX + column * cell;
+    const y = originY + row * cell;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, cell, cell);
+    const right = column === 15 || column % 4 === 3;
+    const down = row === 15 || row % 4 === 3;
+    ctx.strokeStyle = "#e4dccf";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, cell, cell);
+    ctx.strokeStyle = "#1d1914";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    if (column === 0) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + cell);
+    }
+    if (row === 0) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + cell, y);
+    }
+    if (right) {
+      ctx.moveTo(x + cell, y);
+      ctx.lineTo(x + cell, y + cell);
+    }
+    if (down) {
+      ctx.moveTo(x, y + cell);
+      ctx.lineTo(x + cell, y + cell);
+    }
+    ctx.stroke();
+    const given = puzzle[i];
+    const digit = solution ? solution[i] : given;
+    if (!digit) continue;
+    ctx.fillStyle = solution && !given ? "#1d4ed8" : "#1d1914";
+    ctx.font = `${solution && !given ? 500 : 700} ${Math.round(cell * (digit > 9 ? 0.42 : 0.5))}px "Avenir Next", "Segoe UI", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(digit), x + cell / 2, y + cell / 2 + 1);
+  }
+}
+
+export function classic16PngBlob(puzzle, solution) {
+  const size = 560;
+  const pad = 24;
+  const gap = 28;
+  const header = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header + size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, "Classic 16×16 puzzle", pad, pad + 12, size);
+  drawCaption(ctx, "Classic 16×16 solution", pad + size + gap, pad + 12, size);
+  drawClassic16Grid(ctx, puzzle, null, pad, pad + header, size);
+  drawClassic16Grid(ctx, puzzle, solution, pad + size + gap, pad + header, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
 export async function copyGridImage(puzzle, solution, marked, filename, kind) {
   const blobPromise =
-    kind === "rectangle"
-      ? rectPngBlob(puzzle, solution)
-      : kind === "slide" || kind === true
-        ? gattaiPngBlob(puzzle, solution, "Gattai slide")
-        : gridPngBlob(puzzle, solution, marked);
+    kind === "classic16"
+      ? classic16PngBlob(puzzle, solution)
+      : kind === "rectangle"
+        ? rectPngBlob(puzzle, solution)
+        : kind === "slide" || kind === true
+          ? gattaiPngBlob(puzzle, solution, "Gattai slide")
+          : gridPngBlob(puzzle, solution, marked);
   const canWriteImage =
     typeof ClipboardItem === "function" &&
     navigator.clipboard &&

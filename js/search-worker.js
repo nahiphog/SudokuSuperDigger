@@ -6,6 +6,11 @@ import {
   gattaiRectPuzzleToString,
   verifyGattaiRect,
 } from "./gattai-rect.js";
+import {
+  classic16ClueCount,
+  classic16PuzzleToString,
+  verifyClassic16,
+} from "./classic16.js";
 
 let stop = false;
 
@@ -14,6 +19,7 @@ function post(msg) {
 }
 
 function wasmFile(variant) {
+  if (variant === "classic-16") return "search_classic16.wasm";
   if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "gattai-rectangle") return "search_gattai_rect.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
@@ -41,6 +47,7 @@ function wasmFile(variant) {
 }
 
 function checkPuzzle(variant, puzzle) {
+  if (variant === "classic-16") return verifyClassic16(puzzle);
   if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "gattai-rectangle") return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -110,17 +117,20 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   let instance;
   const gattai = variant === "gattai";
   const rectangle = variant === "gattai-rectangle";
-  const length = gattai ? 144 : rectangle ? 108 : 81;
-  let best = gattai ? 126 : rectangle ? 108 : 81;
+  const classic16 = variant === "classic-16";
+  const length = classic16 ? 256 : gattai ? 144 : rectangle ? 108 : 81;
+  let best = classic16 ? 256 : gattai ? 126 : rectangle ? 108 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
     const puzzle = readGrid(inst, inst.exports.puzzle_ptr(), length);
-    const text = gattai
-      ? gattaiPuzzleToString(puzzle)
-      : rectangle
-        ? gattaiRectPuzzleToString(puzzle)
-        : puzzleToString(puzzle);
+    const text = classic16
+      ? classic16PuzzleToString(puzzle)
+      : gattai
+        ? gattaiPuzzleToString(puzzle)
+        : rectangle
+          ? gattaiRectPuzzleToString(puzzle)
+          : puzzleToString(puzzle);
     if (clues > best) return;
     if (text === lastText) return;
     let check;
@@ -129,7 +139,13 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
     } catch {
       return;
     }
-    const counted = gattai ? gattaiClueCount(puzzle) : rectangle ? gattaiRectClueCount(puzzle) : clueCount(puzzle);
+    const counted = classic16
+      ? classic16ClueCount(puzzle)
+      : gattai
+        ? gattaiClueCount(puzzle)
+        : rectangle
+          ? gattaiRectClueCount(puzzle)
+          : clueCount(puzzle);
     if (!check.ok || counted !== clues || !check.solution) return;
     if (clues < best) best = clues;
     lastText = text;
@@ -137,11 +153,13 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
       type: "puzzle",
       clues,
       puzzle: text,
-      solution: gattai
-        ? gattaiPuzzleToString(check.solution)
-        : rectangle
-          ? gattaiRectPuzzleToString(check.solution)
-          : puzzleToString(check.solution),
+      solution: classic16
+        ? classic16PuzzleToString(check.solution)
+        : gattai
+          ? gattaiPuzzleToString(check.solution)
+          : rectangle
+            ? gattaiRectPuzzleToString(check.solution)
+            : puzzleToString(check.solution),
     });
   });
 

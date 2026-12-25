@@ -25,6 +25,7 @@
           <p class="chooser-label">Classic</p>
           <div class="chooser-buttons">
             <button type="button" class="btn btn-secondary is-active" data-variant="classic" aria-pressed="true">Classic</button>
+            <button type="button" class="btn btn-secondary" data-variant="classic-16" aria-pressed="false">Classic 16×16</button>
           </div>
         </div>
         <div class="chooser-group">
@@ -100,7 +101,7 @@
             <label class="seed-label" for="start-grid">Starting grid (optional)</label>
             <button type="button" class="btn btn-secondary" id="clear-seed-button">Clear</button>
           </div>
-          <p class="seed-hint">Click a cell and type 1–9, or paste a string. Backspace, Delete, 0, or . clears a cell.</p>
+          <p class="seed-hint" id="seed-hint">Click a cell and type 1–9, or paste a string. Backspace, Delete, 0, or . clears a cell.</p>
           <div class="grid seed-grid" id="seed-grid" role="grid" tabindex="0" aria-label="Starting grid"></div>
           <textarea
             id="start-grid"

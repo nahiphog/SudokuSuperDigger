@@ -11,6 +11,8 @@ import {
   renderPuzzleGrid,
   renderRectPuzzleGrid,
   renderRectSolutionGrid,
+  renderClassic16PuzzleGrid,
+  renderClassic16SolutionGrid,
   renderSeedGrid,
   renderSolutionGrid,
 } from "./board.js";
@@ -30,6 +32,12 @@ import {
   verifyGattaiRect,
 } from "./gattai-rect.js";
 import { analyzeStartingGrid, normalizeStartingGrid, startingGridLength } from "./seed.js";
+import {
+  classic16ClueCount,
+  classic16PuzzleToString,
+  classic16StringToPuzzle,
+  verifyClassic16,
+} from "./classic16.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -56,6 +64,7 @@ const panel = {
   seedInput: document.getElementById("start-grid"),
   seedGrid: document.getElementById("seed-grid"),
   seedClear: document.getElementById("clear-seed-button"),
+  seedHint: document.getElementById("seed-hint"),
   seedError: document.getElementById("seed-error"),
   seedNote: document.getElementById("seed-note"),
   workers: [],
@@ -71,6 +80,7 @@ let variant = "classic";
 let seedCells = new Uint8Array(81);
 let seedSelected = 0;
 let seedSyncing = false;
+let seedAwaitingOnes = false;
 let searching = false;
 let settled = true;
 let best = 81;
@@ -94,6 +104,14 @@ const copy = {
     lede:
       "Search for a classic Sudoku with as few givens as possible. The search keeps going until you press Stop, and every better puzzle is checked for a unique solution before it is shown.",
     rules: "Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.",
+  },
+  "classic-16": {
+    eyebrow: "Classic 16×16",
+    title: "Classic 16×16 search",
+    lede:
+      "Search for a Classic 16×16 Sudoku with as few givens as possible. Each row, column, and 4×4 box contains the numbers 1 to 16 once. The search keeps going until you press Stop.",
+    rules:
+      "Classic 16×16 rules: each row, column, and 4×4 box contains the numbers 1 to 16 once.",
   },
   diagonal: {
     eyebrow: "Diagonal 9×9",
@@ -280,31 +298,40 @@ function isRect() {
   return variant === "gattai-rectangle";
 }
 
+function isClassic16() {
+  return variant === "classic-16";
+}
+
 function clueCap() {
+  if (isClassic16()) return 256;
   if (isSlide()) return 126;
   if (isRect()) return 108;
   return 81;
 }
 
 function boardLength() {
+  if (isClassic16()) return 256;
   if (isSlide()) return 144;
   if (isRect()) return 108;
   return 81;
 }
 
 function parseBoard(text) {
+  if (isClassic16()) return classic16StringToPuzzle(text);
   if (isSlide()) return gattaiStringToPuzzle(text);
   if (isRect()) return gattaiRectStringToPuzzle(text);
   return stringToPuzzle(text);
 }
 
 function boardString(puzzle) {
+  if (isClassic16()) return classic16PuzzleToString(puzzle);
   if (isSlide()) return gattaiPuzzleToString(puzzle);
   if (isRect()) return gattaiRectPuzzleToString(puzzle);
   return puzzleToString(puzzle);
 }
 
 function countBoardClues(puzzle) {
+  if (isClassic16()) return classic16ClueCount(puzzle);
   if (isSlide()) return gattaiClueCount(puzzle);
   if (isRect()) return gattaiRectClueCount(puzzle);
   return clueCount(puzzle);
@@ -336,6 +363,7 @@ function markDiagonals() {
 }
 
 function verifyPuzzle(puzzle) {
+  if (isClassic16()) return verifyClassic16(puzzle);
   if (isSlide()) return verifyGattai(puzzle);
   if (isRect()) return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -380,6 +408,12 @@ function showBoard(puzzleStr, check, rating) {
     panel.clueCount.textContent = `${check.clues} clues · Grid 1 ${split.g1} · overlap ${split.overlap} · Grid 2 ${split.g2}`;
     panel.puzzleCaption.textContent = "Gattai slide puzzle";
     panel.solutionCaption.textContent = "Gattai slide solution";
+  } else if (isClassic16()) {
+    renderClassic16PuzzleGrid(panel.puzzleGrid, puzzle);
+    renderClassic16SolutionGrid(panel.solutionGrid, puzzle, check.solution);
+    panel.clueCount.textContent = `${check.clues} clues`;
+    panel.puzzleCaption.textContent = "Classic 16×16 puzzle";
+    panel.solutionCaption.textContent = "Classic 16×16 solution";
   } else if (isRect()) {
     renderRectPuzzleGrid(panel.puzzleGrid, puzzle);
     renderRectSolutionGrid(panel.solutionGrid, puzzle, check.solution);
@@ -417,7 +451,14 @@ function setSearching(on) {
 
 function updateSeedPlaceholder() {
   const length = startingGridLength(variant);
-  panel.seedInput.placeholder = `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
+  panel.seedInput.placeholder = isClassic16()
+    ? "Paste 256 tokens for Classic 16×16. Use 1–16 for givens and . or 0 for empty cells."
+    : `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
+  if (panel.seedHint) {
+    panel.seedHint.textContent = isClassic16()
+      ? "Click a cell and type 1–9, or type 0–6 right after 1 to enter 10–16. Backspace, Delete, or . clears a cell."
+      : "Click a cell and type 1–9, or paste a string. Backspace, Delete, 0, or . clears a cell.";
+  }
 }
 
 function seedIsActive(index) {
@@ -425,6 +466,7 @@ function seedIsActive(index) {
 }
 
 function seedColumns() {
+  if (isClassic16()) return 16;
   return isSlide() ? 12 : 9;
 }
 
@@ -434,6 +476,7 @@ function seedHasDigits() {
 }
 
 function seedString() {
+  if (isClassic16()) return classic16PuzzleToString(seedCells);
   let text = "";
   for (let i = 0; i < seedCells.length; i++) text += seedCells[i] ? String(seedCells[i]) : ".";
   return text;
@@ -473,6 +516,20 @@ function resetSeedBoard() {
 }
 
 function applySeedText(raw) {
+  if (isClassic16()) {
+    if (!String(raw || "").trim()) {
+      seedCells = new Uint8Array(256);
+      renderSeed();
+      return;
+    }
+    try {
+      seedCells = classic16StringToPuzzle(raw);
+      renderSeed();
+    } catch {
+      // Keep the current cells until the pasted text is a complete 16×16 grid.
+    }
+    return;
+  }
   const text = normalizeStartingGrid(raw);
   if (!text) {
     seedCells = new Uint8Array(boardLength());
@@ -526,6 +583,7 @@ function stepSeed(direction) {
 
 function editSeedCell(digit) {
   if (searching || !seedIsActive(seedSelected)) return;
+  seedAwaitingOnes = false;
   seedCells[seedSelected] = digit;
   panel.seedError.textContent = "";
   panel.seedNote.textContent = "";
@@ -672,7 +730,7 @@ function considerRated(job) {
   if (!accepted) return;
   if (
     typeof job.solution === "string" &&
-    job.solution.length === boardLength() &&
+    (isClassic16() || job.solution.length === boardLength()) &&
     boardString(check.solution) !== job.solution
   ) {
     return;
@@ -730,7 +788,8 @@ function updateProgress() {
 
 function acceptPuzzle(msg) {
   if (settled || pendingStop) return;
-  if (typeof msg.puzzle !== "string" || msg.puzzle.length !== boardLength()) return;
+  if (typeof msg.puzzle !== "string") return;
+  if (!isClassic16() && msg.puzzle.length !== boardLength()) return;
   let puzzle;
   try {
     puzzle = parseBoard(msg.puzzle);
@@ -739,7 +798,8 @@ function acceptPuzzle(msg) {
   }
   const clues = countBoardClues(puzzle);
   if (clues !== msg.clues || clues > best) return;
-  if (typeof msg.solution !== "string" || msg.solution.length !== boardLength()) return;
+  if (typeof msg.solution !== "string") return;
+  if (!isClassic16() && msg.solution.length !== boardLength()) return;
   if (seenPuzzles.has(msg.puzzle)) return;
   seenPuzzles.add(msg.puzzle);
   const id = ++ratingSeq;
@@ -854,15 +914,43 @@ function showVariant(next) {
   panel.difficulty.textContent = "";
   const slide = isSlide();
   const rect = isRect();
-  panel.stringLabel.textContent = slide ? "144-character string" : rect ? "108-character string" : "81-character string";
-  panel.copyText.textContent = slide ? "Copy 144-char string" : rect ? "Copy 108-char string" : "Copy 81-char string";
+  const wide = isClassic16();
+  panel.stringLabel.textContent = wide
+    ? "256-token grid"
+    : slide
+      ? "144-character string"
+      : rect
+        ? "108-character string"
+        : "81-character string";
+  panel.copyText.textContent = wide
+    ? "Copy 256-token grid"
+    : slide
+      ? "Copy 144-char string"
+      : rect
+        ? "Copy 108-char string"
+        : "Copy 81-char string";
   panel.copyText.dataset.label = panel.copyText.textContent;
-  panel.puzzleCaption.textContent = slide ? "Gattai slide puzzle" : rect ? "Gattai rectangle puzzle" : "Puzzle";
-  panel.solutionCaption.textContent = slide ? "Gattai slide solution" : rect ? "Gattai rectangle solution" : "Solution";
+  panel.puzzleCaption.textContent = wide
+    ? "Classic 16×16 puzzle"
+    : slide
+      ? "Gattai slide puzzle"
+      : rect
+        ? "Gattai rectangle puzzle"
+        : "Puzzle";
+  panel.solutionCaption.textContent = wide
+    ? "Classic 16×16 solution"
+    : slide
+      ? "Gattai slide solution"
+      : rect
+        ? "Gattai rectangle solution"
+        : "Solution";
   panel.puzzleGrid.classList.toggle("gattai", slide || rect);
   panel.solutionGrid.classList.toggle("gattai", slide || rect);
   panel.puzzleGrid.classList.toggle("rectangle", rect);
   panel.solutionGrid.classList.toggle("rectangle", rect);
+  panel.puzzleGrid.classList.toggle("classic16", wide);
+  panel.solutionGrid.classList.toggle("classic16", wide);
+  panel.puzzleString.classList.toggle("token-grid", wide);
   updateSeedPlaceholder();
   panel.seedError.textContent = "";
   panel.seedNote.textContent = "";
@@ -891,21 +979,30 @@ panel.seedGrid.addEventListener("click", (event) => {
   const index = Number(cell.dataset.index);
   if (!seedIsActive(index)) return;
   seedSelected = index;
+  seedAwaitingOnes = false;
   renderSeed();
   panel.seedGrid.focus();
 });
 panel.seedGrid.addEventListener("keydown", (event) => {
   if (searching) return;
-  if (event.key >= "1" && event.key <= "9") {
+  if (isClassic16() && seedAwaitingOnes && event.key >= "0" && event.key <= "6" && seedCells[seedSelected] === 1) {
     event.preventDefault();
-    editSeedCell(event.key.charCodeAt(0) - 48);
+    editSeedCell(10 + (event.key.charCodeAt(0) - 48));
     return;
   }
-  if (event.key === "Backspace" || event.key === "Delete" || event.key === "0" || event.key === ".") {
+  if (event.key >= "1" && event.key <= "9") {
+    event.preventDefault();
+    const digit = event.key.charCodeAt(0) - 48;
+    editSeedCell(digit);
+    seedAwaitingOnes = isClassic16() && digit === 1;
+    return;
+  }
+  if (event.key === "Backspace" || event.key === "Delete" || event.key === "." || (!isClassic16() && event.key === "0")) {
     event.preventDefault();
     editSeedCell(0);
     return;
   }
+  seedAwaitingOnes = false;
   if (event.key === "ArrowLeft") {
     event.preventDefault();
     moveSeed(0, -1);
@@ -950,10 +1047,16 @@ panel.copyImage.addEventListener("click", async () => {
   try {
     const result = await copyGridImage(
       panel.puzzle,
-      isSlide() || isRect() ? panel.solution : null,
+      isSlide() || isRect() || isClassic16() ? panel.solution : null,
       markDiagonals(),
-      isSlide() ? "gattai-slide.png" : isRect() ? "gattai-rectangle.png" : `${variant}-puzzle.png`,
-      isSlide() ? "slide" : isRect() ? "rectangle" : ""
+      isClassic16()
+        ? "classic-16.png"
+        : isSlide()
+          ? "gattai-slide.png"
+          : isRect()
+            ? "gattai-rectangle.png"
+            : `${variant}-puzzle.png`,
+      isClassic16() ? "classic16" : isSlide() ? "slide" : isRect() ? "rectangle" : ""
     );
     if (result.copied) flashButton(panel.copyImage, "Copied");
     else {

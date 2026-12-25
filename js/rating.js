@@ -24,6 +24,7 @@ export const RATING_MODE = {
   "disjoint-groups": "disjoint-groups",
   gattai: "gattai",
   "gattai-rectangle": "gattai-rectangle",
+  "classic-16": "classic-16",
 };
 
 export function ratingMode(variant) {

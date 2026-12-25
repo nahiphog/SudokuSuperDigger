@@ -3,7 +3,8 @@ importScripts(
   "./rating/simulation-worker.js",
   "./rating/gattai-remote-pairs.js",
   "./rating/gattai-phistomefel-ring.js",
-  "./rating/gattai-rater.js"
+  "./rating/gattai-rater.js",
+  "./rating/classic16-rater.js"
 );
 
 function gridFromString(text) {
@@ -20,9 +21,11 @@ self.onmessage = (event) => {
   if (msg.type !== "rate") return;
   try {
     const rated =
-      msg.mode === "gattai" || msg.mode === "gattai-rectangle"
-        ? rateGattai(msg.puzzle, msg.solution, msg.mode === "gattai-rectangle" ? "rectangle" : "slide")
-        : Vt(gridFromString(msg.puzzle), gridFromString(msg.solution), Gt(msg.mode), {});
+      msg.mode === "classic-16"
+        ? rateClassic16(msg.puzzle, msg.solution)
+        : msg.mode === "gattai" || msg.mode === "gattai-rectangle"
+          ? rateGattai(msg.puzzle, msg.solution, msg.mode === "gattai-rectangle" ? "rectangle" : "slide")
+          : Vt(gridFromString(msg.puzzle), gridFromString(msg.solution), Gt(msg.mode), {});
     self.postMessage({
       type: "rated",
       id: msg.id,
