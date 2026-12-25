@@ -1,4 +1,46 @@
 const DIAG = new Set([0, 10, 20, 30, 40, 50, 60, 70, 80, 8, 16, 24, 32, 40, 48, 56, 64, 72]);
+const DOUBLE = new Set([
+  1, 11, 21, 31, 41, 51, 61, 71,
+  9, 19, 29, 39, 49, 59, 69, 79,
+  63, 55, 47, 39, 31, 23, 15, 7,
+  73, 65, 57, 49, 41, 33, 25, 17,
+]);
+const HASHTAG = new Set([
+  18, 19, 20, 30, 31, 32, 42, 43, 44,
+  36, 37, 38, 48, 49, 50, 60, 61, 62,
+  4, 13, 22, 30, 39, 48, 56, 65, 74,
+  6, 15, 24, 32, 41, 50, 58, 67, 76,
+]);
+const WINDOKU = new Set([
+  10, 11, 12, 19, 20, 21, 28, 29, 30,
+  14, 15, 16, 23, 24, 25, 32, 33, 34,
+  46, 47, 48, 55, 56, 57, 64, 65, 66,
+  50, 51, 52, 59, 60, 61, 68, 69, 70,
+]);
+
+export function markKind(variant) {
+  if (variant === "diagonal" || variant === "anti" || variant === "one-of-each") return "diagonals";
+  if (variant === "double-diagonal") return "double";
+  if (variant === "hashtag") return "hashtag";
+  if (variant === "windoku" || variant === "anti-windoku") return "windoku";
+  return "";
+}
+
+function markClass(kind, index) {
+  if (kind === "diagonals" && DIAG.has(index)) return "marked";
+  if (kind === "double" && DOUBLE.has(index)) return "marked-double";
+  if (kind === "hashtag" && HASHTAG.has(index)) return "marked-hashtag";
+  if (kind === "windoku" && WINDOKU.has(index)) return "marked-window";
+  return "";
+}
+
+function markFill(kind, index) {
+  if (kind === "diagonals" && DIAG.has(index)) return "#f7f1e4";
+  if (kind === "double" && DOUBLE.has(index)) return "#eceae6";
+  if (kind === "hashtag" && HASHTAG.has(index)) return "#eef3f4";
+  if (kind === "windoku" && WINDOKU.has(index)) return "#e7eef2";
+  return "";
+}
 
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
   gridEl.replaceChildren();
@@ -6,7 +48,8 @@ export function renderPuzzleGrid(gridEl, puzzle, marked) {
     const cell = document.createElement("div");
     cell.className = "cell";
     cell.setAttribute("role", "gridcell");
-    if (marked && DIAG.has(i)) cell.classList.add("marked");
+    const mark = markClass(marked, i);
+    if (mark) cell.classList.add(mark);
     if (puzzle[i]) {
       cell.textContent = String(puzzle[i]);
       cell.classList.add("given");
@@ -21,7 +64,8 @@ export function renderSolutionGrid(gridEl, puzzle, solution, marked) {
     const cell = document.createElement("div");
     cell.className = "cell";
     cell.setAttribute("role", "gridcell");
-    if (marked && DIAG.has(i)) cell.classList.add("marked");
+    const mark = markClass(marked, i);
+    if (mark) cell.classList.add(mark);
     cell.textContent = String(solution[i]);
     cell.classList.add(puzzle[i] ? "given" : "filled");
     gridEl.appendChild(cell);
@@ -41,8 +85,9 @@ function drawGrid(ctx, puzzle, solution, marked, originX, originY, size) {
     const c = i % 9;
     const x = originX + c * cell;
     const y = originY + r * cell;
-    if (marked && DIAG.has(i)) {
-      ctx.fillStyle = "#f7f1e4";
+    const fill = markFill(marked, i);
+    if (fill) {
+      ctx.fillStyle = fill;
       ctx.fillRect(x, y, cell, cell);
     }
     ctx.strokeStyle = c % 3 === 2 && c !== 8 ? "#1d1914" : "#e4dccf";

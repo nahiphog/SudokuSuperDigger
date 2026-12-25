@@ -3,22 +3,30 @@ import { clueCount, stringToPuzzle, verifyVariant } from "../js/variant.js";
 
 const variant = process.argv[2] || "diagonal";
 const ms = Number(process.argv[3] || 20000);
-const file =
-  variant === "diagonal"
-    ? "search_diag.wasm"
-    : variant === "queen"
-      ? "search_queen.wasm"
-      : variant === "dutch"
-        ? "search_dutch.wasm"
-        : variant === "pole"
-          ? "search_pole.wasm"
-          : variant === "sums"
-            ? "search_sums.wasm"
-            : variant === "touchy"
-              ? "search_touchy.wasm"
-              : variant === "quadro"
-                ? "search_quadro.wasm"
-                : "search_anti.wasm";
+const files = {
+  diagonal: "search_diag.wasm",
+  queen: "search_queen.wasm",
+  dutch: "search_dutch.wasm",
+  pole: "search_pole.wasm",
+  sums: "search_sums.wasm",
+  touchy: "search_touchy.wasm",
+  quadro: "search_quadro.wasm",
+  anti: "search_anti.wasm",
+  "one-of-each": "search_one_of_each.wasm",
+  "double-diagonal": "search_double_diagonal.wasm",
+  hashtag: "search_hashtag.wasm",
+  "anti-king": "search_anti_king.wasm",
+  "anti-knight": "search_anti_knight.wasm",
+  "anti-king-and-anti-knight": "search_anti_king_knight.wasm",
+  "anti-knight-or-anti-king": "search_anti_knight_or_king.wasm",
+  entropy: "search_entropy.wasm",
+  "anti-battenburg": "search_anti_battenburg.wasm",
+  windoku: "search_windoku.wasm",
+  "anti-windoku": "search_anti_windoku.wasm",
+  "non-consecutive": "search_nonconsecutive.wasm",
+  "disjoint-groups": "search_disjoint.wasm",
+};
+const file = files[variant] || "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const t0 = Date.now();
 const chain = [];

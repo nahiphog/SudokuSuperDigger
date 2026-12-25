@@ -16,6 +16,19 @@ function wasmFile(variant) {
   if (variant === "sums") return "search_sums.wasm";
   if (variant === "touchy") return "search_touchy.wasm";
   if (variant === "quadro") return "search_quadro.wasm";
+  if (variant === "one-of-each") return "search_one_of_each.wasm";
+  if (variant === "double-diagonal") return "search_double_diagonal.wasm";
+  if (variant === "hashtag") return "search_hashtag.wasm";
+  if (variant === "anti-king") return "search_anti_king.wasm";
+  if (variant === "anti-knight") return "search_anti_knight.wasm";
+  if (variant === "anti-king-and-anti-knight") return "search_anti_king_knight.wasm";
+  if (variant === "anti-knight-or-anti-king") return "search_anti_knight_or_king.wasm";
+  if (variant === "entropy") return "search_entropy.wasm";
+  if (variant === "anti-battenburg") return "search_anti_battenburg.wasm";
+  if (variant === "windoku") return "search_windoku.wasm";
+  if (variant === "anti-windoku") return "search_anti_windoku.wasm";
+  if (variant === "non-consecutive") return "search_nonconsecutive.wasm";
+  if (variant === "disjoint-groups") return "search_disjoint.wasm";
   return "search17.wasm";
 }
 

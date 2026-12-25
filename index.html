@@ -6,7 +6,7 @@
     <title>Sudoku Super digger</title>
     <meta
       name="description"
-      content="Search for classic, diagonal, anti-diagonal, Queen, Dutch flatmates, Pole Position, Symmetric Sums, Touchy, and Quadro Sudoku puzzles with as few givens as possible."
+      content="Search for classic and variant Sudoku puzzles with as few givens as possible, including diagonal, chess, 2x2, windoku, and disjoint-group rules."
     />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
@@ -21,33 +21,58 @@
         a unique solution before it is shown.
       </p>
       <div class="chooser" id="variant-chooser" role="group" aria-label="Sudoku variant">
-        <button type="button" class="btn btn-secondary is-active" data-variant="classic" aria-pressed="true">
-          Classic
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="diagonal" aria-pressed="false">
-          Diagonal
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="anti" aria-pressed="false">
-          Anti-diagonal
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="queen" aria-pressed="false">
-          Queen
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="dutch" aria-pressed="false">
-          Dutch flatmates
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="pole" aria-pressed="false">
-          Pole Position
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="sums" aria-pressed="false">
-          Symmetric Sums
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="touchy" aria-pressed="false">
-          Touchy
-        </button>
-        <button type="button" class="btn btn-secondary" data-variant="quadro" aria-pressed="false">
-          Quadro
-        </button>
+        <div class="chooser-group">
+          <p class="chooser-label">Classic</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary is-active" data-variant="classic" aria-pressed="true">Classic</button>
+          </div>
+        </div>
+        <div class="chooser-group">
+          <p class="chooser-label">Diagonals</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="diagonal" aria-pressed="false">Diagonal</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti" aria-pressed="false">Anti-diagonal</button>
+            <button type="button" class="btn btn-secondary" data-variant="one-of-each" aria-pressed="false">One of each</button>
+            <button type="button" class="btn btn-secondary" data-variant="double-diagonal" aria-pressed="false">Double Diagonal</button>
+            <button type="button" class="btn btn-secondary" data-variant="hashtag" aria-pressed="false">Hashtag</button>
+          </div>
+        </div>
+        <div class="chooser-group">
+          <p class="chooser-label">Chess</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="queen" aria-pressed="false">Queen</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-king" aria-pressed="false">Anti-King</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-knight" aria-pressed="false">Anti-Knight</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-king-and-anti-knight" aria-pressed="false">Anti-King and Anti-Knight</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-knight-or-anti-king" aria-pressed="false">Anti-Knight or Anti-King</button>
+          </div>
+        </div>
+        <div class="chooser-group">
+          <p class="chooser-label">2x2 subgrids</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="entropy" aria-pressed="false">Entropy</button>
+            <button type="button" class="btn btn-secondary" data-variant="quadro" aria-pressed="false">Quadro</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-battenburg" aria-pressed="false">Anti-Battenburg</button>
+          </div>
+        </div>
+        <div class="chooser-group">
+          <p class="chooser-label">Extra regions</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="windoku" aria-pressed="false">Windoku</button>
+            <button type="button" class="btn btn-secondary" data-variant="anti-windoku" aria-pressed="false">Anti-Windoku</button>
+          </div>
+        </div>
+        <div class="chooser-group">
+          <p class="chooser-label">Miscellaneous</p>
+          <div class="chooser-buttons">
+            <button type="button" class="btn btn-secondary" data-variant="sums" aria-pressed="false">Symmetric Sums</button>
+            <button type="button" class="btn btn-secondary" data-variant="pole" aria-pressed="false">Pole Position</button>
+            <button type="button" class="btn btn-secondary" data-variant="non-consecutive" aria-pressed="false">Non-consecutive</button>
+            <button type="button" class="btn btn-secondary" data-variant="disjoint-groups" aria-pressed="false">Disjoint groups</button>
+            <button type="button" class="btn btn-secondary" data-variant="dutch" aria-pressed="false">Dutch flatmates</button>
+            <button type="button" class="btn btn-secondary" data-variant="touchy" aria-pressed="false">Touchy</button>
+          </div>
+        </div>
       </div>
     </header>
 

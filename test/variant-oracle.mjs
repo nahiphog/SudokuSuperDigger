@@ -183,4 +183,49 @@ if (quadroEmpty.solutions < 2 || !quadroEmpty.complete) {
   throw new Error("empty Quadro board should have multiple solutions");
 }
 
+const extraVariants = [
+  "one-of-each",
+  "double-diagonal",
+  "hashtag",
+  "anti-king",
+  "anti-knight",
+  "anti-king-and-anti-knight",
+  "anti-knight-or-anti-king",
+  "entropy",
+  "anti-battenburg",
+  "windoku",
+  "anti-windoku",
+  "non-consecutive",
+  "disjoint-groups",
+];
+const engineSrc = await import("node:fs").then((fs) =>
+  fs.readFileSync(new URL("../js/rating/simulation-worker.js", import.meta.url), "utf8")
+);
+const engine = globalThis;
+engine.postMessage = () => {};
+(0, eval)(engineSrc + "\n;globalThis.__solve = be;");
+const emptyGrid = Array.from({ length: 9 }, () => Array(9).fill(0));
+
+for (const variant of extraVariants) {
+  const extraEmpty = verifyVariant(variant, empty);
+  const engineEmpty = engine.__solve(emptyGrid, variant, 2, false);
+  console.log(variant, "empty", extraEmpty.solutions, "engine", engineEmpty.count);
+  if (extraEmpty.solutions !== engineEmpty.count || !extraEmpty.complete) {
+    throw new Error(variant + " empty-board count does not match the rating engine");
+  }
+  const filled = engine.__solve(emptyGrid, variant, 1, true).solution.flat();
+  const filledPuzzle = Uint8Array.from(filled);
+  if (!solutionFits(variant, filledPuzzle, filledPuzzle)) {
+    throw new Error(variant + " engine solution does not fit the rule");
+  }
+  const partial = filledPuzzle.slice();
+  for (let i = 0; i < 81; i += 3) partial[i] = 0;
+  const ours = verifyVariant(variant, partial);
+  const board = Array.from({ length: 9 }, (_, r) => Array.from(partial.slice(r * 9, r * 9 + 9)));
+  const enginePartial = engine.__solve(board, variant, 2, false);
+  if (ours.solutions !== enginePartial.count) {
+    throw new Error(variant + " partial count does not match the rating engine");
+  }
+}
+
 console.log("variant oracle passed");

@@ -1,6 +1,8 @@
 // Uniqueness checks for diagonal and anti-diagonal Sudoku.
 // A count is complete: there is no node budget that could hide a second solution.
 
+import { extraFits, isExtraVariant, verifyExtra } from "./extra-variants.js";
+
 const ALL = 0x1ff;
 const POP = new Uint8Array(512);
 const CTZ = new Uint8Array(512);
@@ -729,6 +731,7 @@ export function solutionFits(variant, puzzle, solution) {
   if (variant === "sums" && !sumsOk(solution)) return false;
   if (variant === "touchy" && !touchyOk(solution)) return false;
   if (variant === "quadro" && !quadroOk(solution)) return false;
+  if (isExtraVariant(variant)) return extraFits(variant, puzzle, solution);
   for (let i = 0; i < 81; i++) {
     if (puzzle[i] && puzzle[i] !== solution[i]) return false;
   }
@@ -736,6 +739,7 @@ export function solutionFits(variant, puzzle, solution) {
 }
 
 export function verifyVariant(variant, puzzle) {
+  if (isExtraVariant(variant)) return verifyExtra(variant, puzzle);
   const diagonal = variant === "diagonal";
   const anti = variant === "anti";
   const queen = variant === "queen";

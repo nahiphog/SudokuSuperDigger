@@ -79,10 +79,28 @@ footer,
 }
 
 .chooser {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0 8px;
+}
+
+.chooser-group {
+  display: grid;
+  gap: 8px;
+}
+
+.chooser-label {
+  margin: 0;
+  color: var(--muted);
+  font: 600 0.78rem/1 "Avenir Next", "Segoe UI", sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.chooser-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 18px 0 8px;
+  gap: 8px;
 }
 
 .chooser .btn.is-active {
@@ -177,6 +195,18 @@ footer,
 
 .cell.marked {
   background: #f7f1e4;
+}
+
+.cell.marked-double {
+  background: #eceae6;
+}
+
+.cell.marked-hashtag {
+  background: #eef3f4;
+}
+
+.cell.marked-window {
+  background: #e7eef2;
 }
 
 .hint {

@@ -5,6 +5,7 @@ import {
   copyGridImage,
   copyText,
   flashButton,
+  markKind,
   renderPuzzleGrid,
   renderSolutionGrid,
 } from "./board.js";
@@ -125,6 +126,102 @@ const copy = {
       "Search for a Quadro Sudoku with as few givens as possible. No 2×2 box may be all odd or all even. The search keeps going until you press Stop.",
     rules: "Normal sudoku rules apply. No 2x2 box may be all odd or all even.",
   },
+  "one-of-each": {
+    eyebrow: "One of each 9×9",
+    title: "One of each search",
+    lede:
+      "Search for a One of each Sudoku with as few givens as possible. One diagonal has no repeated digit, and the other diagonal uses three digits that each appear three times. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Also, digits along one diagonal cannot repeat, while digits along the other diagonal each appear three times. It is up to the solver to determine which diagonal follows which rule.",
+  },
+  "double-diagonal": {
+    eyebrow: "Double Diagonal 9×9",
+    title: "Double Diagonal search",
+    lede:
+      "Search for a Double Diagonal Sudoku with as few givens as possible. Each grey diagonal contains eight distinct numbers. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Also, each of the four grey diagonals contains eight distinct numbers.",
+  },
+  hashtag: {
+    eyebrow: "Hashtag 9×9",
+    title: "Hashtag search",
+    lede:
+      "Search for a Hashtag Sudoku with as few givens as possible. Digits along each indicated diagonal cannot repeat. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Also, digits along each of the four indicated diagonals cannot repeat.",
+  },
+  "anti-king": {
+    eyebrow: "Anti-King 9×9",
+    title: "Anti-King search",
+    lede:
+      "Search for an Anti-King Sudoku with as few givens as possible. Digits in diagonally adjacent cells cannot be the same. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Digits in diagonally adjacent cells cannot be the same.",
+  },
+  "anti-knight": {
+    eyebrow: "Anti-Knight 9×9",
+    title: "Anti-Knight search",
+    lede:
+      "Search for an Anti-Knight Sudoku with as few givens as possible. Cells a knight's move apart cannot contain the same digit. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Cells separated by a (chess) knight's move cannot contain the same digit.",
+  },
+  "anti-king-and-anti-knight": {
+    eyebrow: "Anti-King and Anti-Knight 9×9",
+    title: "Anti-King and Anti-Knight search",
+    lede:
+      "Search for an Anti-King and Anti-Knight Sudoku with as few givens as possible. Both chess rules apply. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Digits in diagonally adjacent cells cannot be the same. Also, cells separated by a (chess) knight's move cannot contain the same digit.",
+  },
+  "anti-knight-or-anti-king": {
+    eyebrow: "Anti-Knight or Anti-King 9×9",
+    title: "Anti-Knight or Anti-King search",
+    lede:
+      "Search for an Anti-Knight or Anti-King Sudoku with as few givens as possible. Exactly one of the two chess rules applies. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Exactly one of the following two rules is true: (i) diagonally adjacent cells cannot contain the same digit, (ii) cells separated by a chess knight's move cannot contain the same digit. It is up to the solver to determine which of the two rules applies.",
+  },
+  entropy: {
+    eyebrow: "Entropy 9×9",
+    title: "Entropy search",
+    lede:
+      "Search for an Entropy Sudoku with as few givens as possible. Every 2×2 set of cells contains a low digit, a medium digit, and a high digit. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Also, every 2x2 set of cells in the grid must contain at least one high digit (789), one medium digit (456), and one low digit (123).",
+  },
+  "anti-battenburg": {
+    eyebrow: "Anti-Battenburg 9×9",
+    title: "Anti-Battenburg search",
+    lede:
+      "Search for an Anti-Battenburg Sudoku with as few givens as possible. In every 2×2 box, the two diagonals cannot be odd-odd and even-even together. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. In every 2x2 box, the two diagonals cannot simultaneously be odd-odd and even-even.",
+  },
+  windoku: {
+    eyebrow: "Windoku 9×9",
+    title: "Windoku search",
+    lede:
+      "Search for a Windoku Sudoku with as few givens as possible. Each shaded region contains the digits 1 through 9 once. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Also, the digits 1 through 9 must each appear exactly once in each shaded region.",
+  },
+  "anti-windoku": {
+    eyebrow: "Anti-Windoku 9×9",
+    title: "Anti-Windoku search",
+    lede:
+      "Search for an Anti-Windoku Sudoku with as few givens as possible. Each shaded region contains exactly four distinct digits. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. In addition, each shaded region contains exactly four distinct digits.",
+  },
+  "non-consecutive": {
+    eyebrow: "Non-consecutive 9×9",
+    title: "Non-consecutive search",
+    lede:
+      "Search for a Non-consecutive Sudoku with as few givens as possible. Orthogonally adjacent cells cannot hold consecutive numbers. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. Numbers placed in orthogonally adjacent cells must not be consecutive.",
+  },
+  "disjoint-groups": {
+    eyebrow: "Disjoint groups 9×9",
+    title: "Disjoint groups search",
+    lede:
+      "Search for a Disjoint groups Sudoku with as few givens as possible. Cells in the same relative position of each 3×3 box contain the digits 1 to 9 once. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Also, cells in the same relative position of each 3×3 box form a disjoint group, which must contain the digits 1-9 without repeats.",
+  },
 };
 
 function workerCount() {
@@ -145,7 +242,7 @@ function formatElapsed(ms) {
 }
 
 function markDiagonals() {
-  return variant === "diagonal" || variant === "anti";
+  return markKind(variant);
 }
 
 function verifyPuzzle(puzzle) {

@@ -2,24 +2,31 @@ import { parentPort, workerData } from "node:worker_threads";
 import fs from "node:fs";
 import { clueCount, puzzleToString, verifyVariant } from "../js/variant.js";
 
-const file =
-  workerData.variant === "classic"
-    ? "search17.wasm"
-    : workerData.variant === "diagonal"
-      ? "search_diag.wasm"
-      : workerData.variant === "queen"
-        ? "search_queen.wasm"
-        : workerData.variant === "dutch"
-          ? "search_dutch.wasm"
-          : workerData.variant === "pole"
-            ? "search_pole.wasm"
-            : workerData.variant === "sums"
-              ? "search_sums.wasm"
-              : workerData.variant === "touchy"
-                ? "search_touchy.wasm"
-                : workerData.variant === "quadro"
-                  ? "search_quadro.wasm"
-                  : "search_anti.wasm";
+const files = {
+  classic: "search17.wasm",
+  diagonal: "search_diag.wasm",
+  queen: "search_queen.wasm",
+  dutch: "search_dutch.wasm",
+  pole: "search_pole.wasm",
+  sums: "search_sums.wasm",
+  touchy: "search_touchy.wasm",
+  quadro: "search_quadro.wasm",
+  anti: "search_anti.wasm",
+  "one-of-each": "search_one_of_each.wasm",
+  "double-diagonal": "search_double_diagonal.wasm",
+  hashtag: "search_hashtag.wasm",
+  "anti-king": "search_anti_king.wasm",
+  "anti-knight": "search_anti_knight.wasm",
+  "anti-king-and-anti-knight": "search_anti_king_knight.wasm",
+  "anti-knight-or-anti-king": "search_anti_knight_or_king.wasm",
+  entropy: "search_entropy.wasm",
+  "anti-battenburg": "search_anti_battenburg.wasm",
+  windoku: "search_windoku.wasm",
+  "anti-windoku": "search_anti_windoku.wasm",
+  "non-consecutive": "search_nonconsecutive.wasm",
+  "disjoint-groups": "search_disjoint.wasm",
+};
+const file = files[workerData.variant] || "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const started = Date.now();
 let instance;

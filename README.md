@@ -11,12 +11,25 @@ A small website that searches for Sudoku puzzles from scratch in the browser.
 - **Symmetric Sums**: normal Sudoku rules apply. The contents of any two cells in symmetrical positions about the centre of the grid sum to 10. For example, if R1C2 = 4, then R9C8 = 10 - 4 = 6.
 - **Touchy**: normal Sudoku rules apply. Each cell must contain a digit that is orthogonally adjacent to at least one consecutive digit.
 - **Quadro**: normal Sudoku rules apply. No 2x2 box may be all odd or all even.
+- **One of each**: Normal sudoku rules apply. Also, digits along one diagonal cannot repeat, while digits along the other diagonal each appear three times. It is up to the solver to determine which diagonal follows which rule.
+- **Double Diagonal**: Normal sudoku rules apply. Also, each of the four grey diagonals contains eight distinct numbers.
+- **Hashtag**: Normal sudoku rules apply. Also, digits along each of the four indicated diagonals cannot repeat.
+- **Anti-King**: Normal sudoku rules apply. Digits in diagonally adjacent cells cannot be the same.
+- **Anti-Knight**: Normal sudoku rules apply. Cells separated by a (chess) knight's move cannot contain the same digit.
+- **Anti-King and Anti-Knight**: Normal sudoku rules apply. Digits in diagonally adjacent cells cannot be the same. Also, cells separated by a (chess) knight's move cannot contain the same digit.
+- **Anti-Knight or Anti-King**: Normal sudoku rules apply. Exactly one of the following two rules is true: (i) diagonally adjacent cells cannot contain the same digit, (ii) cells separated by a chess knight's move cannot contain the same digit. It is up to the solver to determine which of the two rules applies.
+- **Entropy**: Normal sudoku rules apply. Also, every 2x2 set of cells in the grid must contain at least one high digit (789), one medium digit (456), and one low digit (123).
+- **Anti-Battenburg**: Normal sudoku rules apply. In every 2x2 box, the two diagonals cannot simultaneously be odd-odd and even-even.
+- **Windoku**: Normal sudoku rules apply. Also, the digits 1 through 9 must each appear exactly once in each shaded region.
+- **Anti-Windoku**: Normal sudoku rules apply. In addition, each shaded region contains exactly four distinct digits.
+- **Non-consecutive**: Normal sudoku rules apply. Numbers placed in orthogonally adjacent cells must not be consecutive.
+- **Disjoint groups**: Normal sudoku rules apply. Also, cells in the same relative position of each 3×3 box form a disjoint group, which must contain the digits 1-9 without repeats.
 
 The site does not store or download a catalogue of known puzzles. Every puzzle is searched for in the browser. The search does not stop at a preset clue count.
 
 ## Use
 
-Choose **Classic**, **Diagonal**, **Anti-diagonal**, **Queen**, **Dutch flatmates**, **Pole Position**, **Symmetric Sums**, **Touchy**, or **Quadro**, then press **Generate puzzle**. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
+Choose a variant from the grouped list, then press **Generate puzzle**. The groups are Classic, Diagonals, Chess, 2x2 subgrids, Extra regions, and Miscellaneous. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
 
 Each produced grid is rated with the same difficulty engine used by Diagonalize My Sudoku, with Empty Rectangle enabled. The rating is a tier and a score, such as `Hard (442)`. The page shows a new board only when it has fewer clues than the board on screen, or when it has the same number of clues and a strictly lower difficulty score. A board with fewer clues replaces the current board even if its score is higher. A board with the same clue count and an equal or higher score is left aside.
 
@@ -41,7 +54,7 @@ The browser runs the searches compiled to WebAssembly, with one worker per proce
 
 Solution enumeration used during the search can stop early if it hits a solution cap or a node budget. An early stop is treated as incomplete. Counts from an incomplete enumeration are never used to claim that a cell and digit are unique. The separate uniqueness check used before a puzzle is shown, and before a changed puzzle is kept, counts solutions with no node budget.
 
-Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules. The search also reports newly found distinct puzzles that match the current best clue count, so the page can keep the easier one. Rating runs in a separate worker, using the matching variant rules for Classic, Diagonal, Anti-diagonal, Queen, Dutch flatmates, Pole Position, Symmetric Sums, Touchy, and Quadro.
+Before a puzzle is shown, the page runs a separate solve that counts solutions up to two, with no node budget. The puzzle is displayed only if that count is exactly one under the chosen rules. The search also reports newly found distinct puzzles that match the current best clue count, so the page can keep the easier one. Rating runs in a separate worker, using the matching variant rules for all 22 variants. Windoku is checked with the four shaded regions and the five houses that follow from them. One of each counts solutions in both diagonal orientations. Anti-Knight or Anti-King keeps a solution when either chess rule holds, and counts the same grid once.
 
 The rating engine is an adapted derivative of sudokUI's GPL-3.0 Sudoku rating engine. See `LICENSE.reference`.
 
@@ -65,9 +78,22 @@ node test/variant-wasm.mjs pole 20000
 node test/variant-wasm.mjs sums 20000
 node test/variant-wasm.mjs touchy 20000
 node test/variant-wasm.mjs quadro 20000
+node test/variant-wasm.mjs one-of-each 12000
+node test/variant-wasm.mjs double-diagonal 12000
+node test/variant-wasm.mjs hashtag 12000
+node test/variant-wasm.mjs anti-king 12000
+node test/variant-wasm.mjs anti-knight 12000
+node test/variant-wasm.mjs anti-king-and-anti-knight 12000
+node test/variant-wasm.mjs anti-knight-or-anti-king 12000
+node test/variant-wasm.mjs entropy 12000
+node test/variant-wasm.mjs anti-battenburg 12000
+node test/variant-wasm.mjs windoku 12000
+node test/variant-wasm.mjs anti-windoku 12000
+node test/variant-wasm.mjs non-consecutive 12000
+node test/variant-wasm.mjs disjoint-groups 12000
 ```
 
-`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the diagonal, anti-diagonal, Queen, Dutch flatmates, Pole Position, Symmetric Sums, Touchy, and Quadro rules, including the example Queen puzzle, the example Dutch flatmates puzzle, the example Pole Position puzzle, the example Symmetric Sums puzzle, the example Touchy puzzle, and the example Quadro puzzle.
+`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the variant rules, including the example puzzles for the earlier variants and an engine comparison for One of each, Double Diagonal, Hashtag, Anti-King, Anti-Knight, Anti-King and Anti-Knight, Anti-Knight or Anti-King, Entropy, Anti-Battenburg, Windoku, Anti-Windoku, Non-consecutive, and Disjoint groups.
 
 To rebuild the WebAssembly modules:
 
@@ -81,3 +107,5 @@ clang --target=wasm32 -O3 -nostdlib -fno-builtin \
 ```
 
 Use the same command for `wasm/search_diag.c`, `wasm/search_anti.c`, `wasm/search_queen.c`, `wasm/search_dutch.c`, `wasm/search_pole.c`, `wasm/search_sums.c`, `wasm/search_touchy.c`, and `wasm/search_quadro.c`.
+
+The thirteen later variants share `wasm/search_extra.c`. Compile each one with `-DVARIANT=` and its number: 1 One of each, 2 Double Diagonal, 3 Hashtag, 4 Anti-King, 5 Anti-Knight, 6 Anti-King and Anti-Knight, 7 Anti-Knight or Anti-King, 8 Entropy, 9 Anti-Battenburg, 10 Windoku, 11 Anti-Windoku, 12 Non-consecutive, 13 Disjoint groups.

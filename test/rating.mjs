@@ -18,6 +18,19 @@ const expectedInternal = {
   sums: "symmetric-sums",
   touchy: "touchy",
   quadro: "quadro",
+  "one-of-each": "one-of-each",
+  "double-diagonal": "double-diagonal",
+  hashtag: "hashtag",
+  "anti-king": "anti-king",
+  "anti-knight": "anti-knight",
+  "anti-king-and-anti-knight": "anti-king-and-anti-knight",
+  "anti-knight-or-anti-king": "anti-knight-or-anti-king",
+  entropy: "entropy",
+  "anti-battenburg": "anti-battenburg",
+  windoku: "windoku",
+  "anti-windoku": "anti-windoku",
+  "non-consecutive": "non-consecutive",
+  "disjoint-groups": "disjoint",
 };
 
 for (const [variant, mode] of Object.entries(RATING_MODE)) {
