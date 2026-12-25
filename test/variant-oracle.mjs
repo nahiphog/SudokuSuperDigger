@@ -125,4 +125,62 @@ if (sumsEmpty.solutions < 2 || !sumsEmpty.complete) {
   throw new Error("empty Symmetric Sums board should have multiple solutions");
 }
 
+const touchySolutionText =
+  "439125768268734159157869243712958634896347512345612897523481976671293485984576321";
+const touchyPuzzleText =
+  ".39....6.......1............1...8.3...........4.6...9............1.......8....32.";
+const touchySolution = stringToPuzzle(touchySolutionText);
+const touchyPuzzle = stringToPuzzle(touchyPuzzleText);
+if (!solutionFits("touchy", touchyPuzzle, touchySolution)) {
+  throw new Error("example Touchy solution does not fit the puzzle and rule");
+}
+const touchy = verifyVariant("touchy", touchyPuzzle);
+console.log("touchy example", touchy.clues, touchy.solutions, touchy.ok, touchy.solution ? [...touchy.solution].join("") : null);
+if (touchy.clues !== 14) throw new Error("Touchy sample should have 14 clues");
+if (!touchy.ok || touchy.solutions !== 1) throw new Error("Touchy sample should be unique");
+if ([...touchy.solution].join("") !== touchySolutionText) {
+  throw new Error("Touchy sample solution does not match the expected grid");
+}
+
+const touchyBroken = touchySolution.slice();
+touchyBroken[0] = 1;
+if (solutionFits("touchy", touchyPuzzle, touchyBroken)) {
+  throw new Error("a grid that breaks the Touchy rule must be rejected");
+}
+
+const touchyEmpty = verifyVariant("touchy", empty);
+console.log("touchy empty solutions capped", touchyEmpty.solutions, "complete", touchyEmpty.complete);
+if (touchyEmpty.solutions < 2 || !touchyEmpty.complete) {
+  throw new Error("empty Touchy board should have multiple solutions");
+}
+
+const quadroSolutionText =
+  "847932561251468739396751284983214675125673498764589123419327856632845917578196342";
+const quadroPuzzleText =
+  "847..2..........39..6......9.....6...2...3.........1.......7......8.5.......9....";
+const quadroSolution = stringToPuzzle(quadroSolutionText);
+const quadroPuzzle = stringToPuzzle(quadroPuzzleText);
+if (!solutionFits("quadro", quadroPuzzle, quadroSolution)) {
+  throw new Error("example Quadro solution does not fit the puzzle and rule");
+}
+const quadro = verifyVariant("quadro", quadroPuzzle);
+console.log("quadro example", quadro.clues, quadro.solutions, quadro.ok, quadro.solution ? [...quadro.solution].join("") : null);
+if (quadro.clues !== 16) throw new Error("Quadro sample should have 16 clues");
+if (!quadro.ok || quadro.solutions !== 1) throw new Error("Quadro sample should be unique");
+if ([...quadro.solution].join("") !== quadroSolutionText) {
+  throw new Error("Quadro sample solution does not match the expected grid");
+}
+
+const quadroBroken = quadroSolution.slice();
+quadroBroken[3] = 8;
+if (solutionFits("quadro", quadroPuzzle, quadroBroken)) {
+  throw new Error("a grid that breaks the Quadro rule must be rejected");
+}
+
+const quadroEmpty = verifyVariant("quadro", empty);
+console.log("quadro empty solutions capped", quadroEmpty.solutions, "complete", quadroEmpty.complete);
+if (quadroEmpty.solutions < 2 || !quadroEmpty.complete) {
+  throw new Error("empty Quadro board should have multiple solutions");
+}
+
 console.log("variant oracle passed");

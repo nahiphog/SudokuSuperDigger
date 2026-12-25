@@ -14,6 +14,8 @@ function wasmFile(variant) {
   if (variant === "dutch") return "search_dutch.wasm";
   if (variant === "pole") return "search_pole.wasm";
   if (variant === "sums") return "search_sums.wasm";
+  if (variant === "touchy") return "search_touchy.wasm";
+  if (variant === "quadro") return "search_quadro.wasm";
   return "search17.wasm";
 }
 

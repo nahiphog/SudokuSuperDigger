@@ -7,6 +7,8 @@ export const RATING_MODE = {
   dutch: "dutch-flatmates",
   pole: "pole-position",
   sums: "symmetric-sums",
+  touchy: "touchy",
+  quadro: "quadro",
 };
 
 export function ratingMode(variant) {

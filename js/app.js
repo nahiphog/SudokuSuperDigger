@@ -110,6 +110,21 @@ const copy = {
     rules:
       "Normal sudoku rules apply. The contents of any two cells in symmetrical positions about the centre of the grid sum to 10. For example, if R1C2 = 4, then R9C8 = 10 - 4 = 6.",
   },
+  touchy: {
+    eyebrow: "Touchy 9×9",
+    title: "Touchy search",
+    lede:
+      "Search for a Touchy Sudoku with as few givens as possible. Each cell must touch a consecutive digit. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Each cell must contain a digit that is orthogonally adjacent to at least one consecutive digit.",
+  },
+  quadro: {
+    eyebrow: "Quadro 9×9",
+    title: "Quadro search",
+    lede:
+      "Search for a Quadro Sudoku with as few givens as possible. No 2×2 box may be all odd or all even. The search keeps going until you press Stop.",
+    rules: "Normal sudoku rules apply. No 2x2 box may be all odd or all even.",
+  },
 };
 
 function workerCount() {

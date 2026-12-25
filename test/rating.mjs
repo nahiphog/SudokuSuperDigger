@@ -16,6 +16,8 @@ const expectedInternal = {
   dutch: "dutch-flatmates",
   pole: "pole",
   sums: "symmetric-sums",
+  touchy: "touchy",
+  quadro: "quadro",
 };
 
 for (const [variant, mode] of Object.entries(RATING_MODE)) {
@@ -72,6 +74,10 @@ const samples = {
     puzzle: "......2..7.4.3.....9.5.4...5.98.....6.3...7.4.....21.5...6.5.1.....7.6.3..8......",
     solution: "135789246784236951296514837519847362623951784847362195372695418951478623468123579",
   },
+  touchy: {
+    puzzle: ".39....6.......1............1...8.3...........4.6...9............1.......8....32.",
+    solution: "439125768268734159157869243712958634896347512345612897523481976671293485984576321",
+  },
 };
 
 async function wasmPuzzle(variant, file) {
@@ -96,9 +102,10 @@ async function wasmPuzzle(variant, file) {
 }
 
 samples.diagonal = { puzzle: await wasmPuzzle("diagonal", "search_diag.wasm") };
+samples.quadro = { puzzle: await wasmPuzzle("quadro", "search_quadro.wasm") };
 samples.classic = { puzzle: classicPuzzle, solution: puzzleToString(classicCheck.solution) };
 
-for (const variant of ["classic", "diagonal", "anti", "queen", "dutch", "pole", "sums"]) {
+for (const variant of ["classic", "diagonal", "anti", "queen", "dutch", "pole", "sums", "touchy", "quadro"]) {
   const sample = samples[variant];
   const puzzle = stringToPuzzle(sample.puzzle);
   const check = variant === "classic" ? verifyUnique(puzzle) : verifyVariant(variant, puzzle);

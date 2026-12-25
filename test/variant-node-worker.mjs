@@ -15,7 +15,11 @@ const file =
             ? "search_pole.wasm"
             : workerData.variant === "sums"
               ? "search_sums.wasm"
-              : "search_anti.wasm";
+              : workerData.variant === "touchy"
+                ? "search_touchy.wasm"
+                : workerData.variant === "quadro"
+                  ? "search_quadro.wasm"
+                  : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const started = Date.now();
 let instance;
