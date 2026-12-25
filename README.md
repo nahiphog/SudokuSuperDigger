@@ -8,12 +8,13 @@ A small website that searches for Sudoku puzzles from scratch in the browser.
 - **Queen**: normal Sudoku rules, and no two 9s share a diagonal. Two cells share a diagonal when the absolute difference of their rows equals the absolute difference of their columns.
 - **Dutch flatmates**: normal Sudoku rules, and every 5 has a 1 directly above it, a 9 directly below it, or both. A 5 in the top row must have a 9 directly below it. A 5 in the bottom row must have a 1 directly above it.
 - **Pole Position**: normal Sudoku rules apply. Also, the first number in each row or column (i.e., the leftmost or topmost cell) indicates the position of the number 1 within that row or column.
+- **Symmetric Sums**: normal Sudoku rules apply. The contents of any two cells in symmetrical positions about the centre of the grid sum to 10. For example, if R1C2 = 4, then R9C8 = 10 - 4 = 6.
 
 The site does not store or download a catalogue of known puzzles. Every puzzle is searched for in the browser. The search does not stop at a preset clue count.
 
 ## Use
 
-Choose **Classic**, **Diagonal**, **Anti-diagonal**, **Queen**, **Dutch flatmates**, or **Pole Position**, then press **Generate puzzle**. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
+Choose **Classic**, **Diagonal**, **Anti-diagonal**, **Queen**, **Dutch flatmates**, **Pole Position**, or **Symmetric Sums**, then press **Generate puzzle**. One search runs at a time. It keeps looking for a puzzle with fewer givens than the best one found so far, and it keeps looking for other puzzles with that same clue count. Press **Stop** to end the search. The best board stays on the page.
 
 Each time the search finds a puzzle with fewer clues than the best so far, the page records a breakthrough. The clue counts are shown as a chain, such as `21→20→19→18`, with the elapsed time of each step.
 
@@ -21,7 +22,7 @@ The page shows one board: the best puzzle found so far. It is drawn as a puzzle 
 
 A shown puzzle is displayed only after the page recounts its clues and confirms a single solution under the chosen rules.
 
-In three-minute browser runs on this machine, the best boards were 17 clues for Classic, 13 for Diagonal, 11 for Anti-diagonal, and 16 for Queen. Each search was still running at three minutes and stopped only when Stop was pressed. A Dutch flatmates browser run reached 13 clues at 0.92 s, with the chain `18→17→15→14→13`, and was still searching at 91 s when Stop was pressed. A Pole Position browser run reached 8 clues at 17.1 s, with the chain `13→12→11→10→9→8`, and was still searching at 100.6 s when Stop was pressed. The searches are random, so another run can take a different path.
+In three-minute browser runs on this machine, the best boards were 17 clues for Classic, 13 for Diagonal, 11 for Anti-diagonal, and 16 for Queen. Each search was still running at three minutes and stopped only when Stop was pressed. A Dutch flatmates browser run reached 13 clues at 0.92 s, with the chain `18→17→15→14→13`, and was still searching at 91 s when Stop was pressed. A Pole Position browser run reached 8 clues at 17.1 s, with the chain `13→12→11→10→9→8`, and was still searching at 100.6 s when Stop was pressed. A Symmetric Sums browser run reached 9 clues at 0.73 s, with the chain `12→11→10→9`, and was still searching at 100.4 s when Stop was pressed. The searches are random, so another run can take a different path.
 
 ## How generation works
 
@@ -54,9 +55,10 @@ node test/variant-oracle.mjs
 node test/variant-wasm.mjs queen 20000
 node test/variant-wasm.mjs dutch 20000
 node test/variant-wasm.mjs pole 20000
+node test/variant-wasm.mjs sums 20000
 ```
 
-`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the diagonal, anti-diagonal, Queen, Dutch flatmates, and Pole Position rules, including the example Queen puzzle, the example Dutch flatmates puzzle, and the example Pole Position puzzle.
+`test/oracle.mjs` checks the classic JavaScript verifier. `test/variant-oracle.mjs` checks the diagonal, anti-diagonal, Queen, Dutch flatmates, Pole Position, and Symmetric Sums rules, including the example Queen puzzle, the example Dutch flatmates puzzle, the example Pole Position puzzle, and the example Symmetric Sums puzzle.
 
 To rebuild the WebAssembly modules:
 
@@ -69,4 +71,4 @@ clang --target=wasm32 -O3 -nostdlib -fno-builtin \
   -o wasm/search17.wasm wasm/search17.c
 ```
 
-Use the same command for `wasm/search_diag.c`, `wasm/search_anti.c`, `wasm/search_queen.c`, `wasm/search_dutch.c`, and `wasm/search_pole.c`.
+Use the same command for `wasm/search_diag.c`, `wasm/search_anti.c`, `wasm/search_queen.c`, `wasm/search_dutch.c`, `wasm/search_pole.c`, and `wasm/search_sums.c`.

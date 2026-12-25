@@ -92,6 +92,14 @@ const copy = {
     rules:
       "Normal sudoku rules apply. Also, the first number in each row or column (i.e., the leftmost or topmost cell) indicates the position of the number 1 within that row or column.",
   },
+  sums: {
+    eyebrow: "Symmetric Sums 9×9",
+    title: "Symmetric Sums search",
+    lede:
+      "Search for a Symmetric Sums Sudoku with as few givens as possible. Cells in symmetrical positions about the centre sum to 10. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. The contents of any two cells in symmetrical positions about the centre of the grid sum to 10. For example, if R1C2 = 4, then R9C8 = 10 - 4 = 6.",
+  },
 };
 
 function workerCount() {

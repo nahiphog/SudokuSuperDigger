@@ -13,6 +13,7 @@ function wasmFile(variant) {
   if (variant === "queen") return "search_queen.wasm";
   if (variant === "dutch") return "search_dutch.wasm";
   if (variant === "pole") return "search_pole.wasm";
+  if (variant === "sums") return "search_sums.wasm";
   return "search17.wasm";
 }
 

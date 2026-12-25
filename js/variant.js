@@ -346,7 +346,31 @@ function poleProp(s) {
   return true;
 }
 
-function propagate(s, units, anti, queen, dutch, pole) {
+function sumsProp(s) {
+  if (s.val[40]) {
+    if (s.val[40] !== 5) return false;
+  } else if (!assignCell(s, 40, 1 << 4)) {
+    return false;
+  }
+  for (let i = 0; i < 40; i++) {
+    const j = 80 - i;
+    if (s.val[i] && !poleForce(s, j, 10 - s.val[i])) return false;
+    if (s.val[j] && !poleForce(s, i, 10 - s.val[j])) return false;
+    if (!s.val[i]) {
+      let mask = 0;
+      for (let d = 1; d <= 9; d++) if (poleCanBe(s, j, 10 - d)) mask |= 1 << (d - 1);
+      if (!narrow(s, i, mask)) return false;
+    }
+    if (!s.val[j]) {
+      let mask = 0;
+      for (let d = 1; d <= 9; d++) if (poleCanBe(s, i, 10 - d)) mask |= 1 << (d - 1);
+      if (!narrow(s, j, mask)) return false;
+    }
+  }
+  return true;
+}
+
+function propagate(s, units, anti, queen, dutch, pole, sums) {
   for (;;) {
     const beforeSolved = s.solved;
     const before = s.cand.slice();
@@ -354,6 +378,7 @@ function propagate(s, units, anti, queen, dutch, pole) {
     if (queen && !queenProp(s)) return false;
     if (dutch && !dutchProp(s)) return false;
     if (pole && !poleProp(s)) return false;
+    if (sums && !sumsProp(s)) return false;
     let changed = 0;
     for (const unit of units) {
       let once = 0;
@@ -381,7 +406,7 @@ function propagate(s, units, anti, queen, dutch, pole) {
         }
       }
     }
-    if (anti || queen || dutch || pole) {
+    if (anti || queen || dutch || pole || sums) {
       if (s.solved === beforeSolved && equalCand(before, s.cand)) return true;
     } else if (!changed || s.solved === 81) {
       return true;
@@ -410,9 +435,9 @@ function chooseCell(s) {
   return best;
 }
 
-function countRec(s, units, anti, queen, dutch, pole, limit) {
+function countRec(s, units, anti, queen, dutch, pole, sums, limit) {
   const mark = s.mark();
-  if (!propagate(s, units, anti, queen, dutch, pole)) {
+  if (!propagate(s, units, anti, queen, dutch, pole, sums)) {
     s.undo(mark);
     return 0;
   }
@@ -428,7 +453,7 @@ function countRec(s, units, anti, queen, dutch, pole, limit) {
     m &= m - 1;
     const branch = s.mark();
     if (assignCell(s, best, bit)) {
-      cnt += countRec(s, units, anti, queen, dutch, pole, limit - cnt);
+      cnt += countRec(s, units, anti, queen, dutch, pole, sums, limit - cnt);
       if (cnt >= limit) {
         s.undo(branch);
         s.undo(mark);
@@ -449,8 +474,8 @@ function initState(s, puzzle) {
   return true;
 }
 
-function findOne(s, units, anti, queen, dutch, pole, out) {
-  if (!propagate(s, units, anti, queen, dutch, pole)) return false;
+function findOne(s, units, anti, queen, dutch, pole, sums, out) {
+  if (!propagate(s, units, anti, queen, dutch, pole, sums)) return false;
   if (s.solved === 81) {
     out.set(s.val);
     return true;
@@ -461,7 +486,7 @@ function findOne(s, units, anti, queen, dutch, pole, out) {
     const bit = m & -m;
     m &= m - 1;
     const branch = s.mark();
-    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, dutch, pole, out)) {
+    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, dutch, pole, sums, out)) {
       s.undo(branch);
       return true;
     }
@@ -503,6 +528,14 @@ function diagonalOk(grid) {
       seen |= bit;
     }
     if (POP[seen] !== 9) return false;
+  }
+  return true;
+}
+
+function sumsOk(grid) {
+  if (grid[40] !== 5) return false;
+  for (let i = 0; i < 81; i++) {
+    if (grid[i] + grid[80 - i] !== 10) return false;
   }
   return true;
 }
@@ -581,6 +614,7 @@ export function solutionFits(variant, puzzle, solution) {
   if (variant === "queen" && !queenOk(solution)) return false;
   if (variant === "dutch" && !dutchOk(solution)) return false;
   if (variant === "pole" && !poleOk(solution)) return false;
+  if (variant === "sums" && !sumsOk(solution)) return false;
   for (let i = 0; i < 81; i++) {
     if (puzzle[i] && puzzle[i] !== solution[i]) return false;
   }
@@ -593,6 +627,7 @@ export function verifyVariant(variant, puzzle) {
   const queen = variant === "queen";
   const dutch = variant === "dutch";
   const pole = variant === "pole";
+  const sums = variant === "sums";
   const peers = diagonal ? DIAG_PEERS : ANTI_PEERS;
   const units = diagonal ? DIAG_UNITS : ANTI_UNITS;
   const state = new State(peers);
@@ -600,13 +635,13 @@ export function verifyVariant(variant, puzzle) {
   if (!initState(state, puzzle)) {
     return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
   }
-  const solutions = countRec(state, units, anti, queen, dutch, pole, 2);
+  const solutions = countRec(state, units, anti, queen, dutch, pole, sums, 2);
   let solution = null;
   if (solutions === 1) {
     solution = new Uint8Array(81);
     state.clear();
     initState(state, puzzle);
-    if (!findOne(state, units, anti, queen, dutch, pole, solution) || !solutionFits(variant, puzzle, solution)) {
+    if (!findOne(state, units, anti, queen, dutch, pole, sums, solution) || !solutionFits(variant, puzzle, solution)) {
       return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
     }
   }

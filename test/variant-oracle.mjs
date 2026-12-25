@@ -96,4 +96,33 @@ if (poleEmpty.solutions < 2 || !poleEmpty.complete) {
   throw new Error("empty Pole Position board should have multiple solutions");
 }
 
+const sumsSolutionText =
+  "135789246784236951296514837519847362623951784847362195372695418951478623468123579";
+const sumsPuzzleText =
+  "......2..7.4.3.....9.5.4...5.98.....6.3...7.4.....21.5...6.5.1.....7.6.3..8......";
+const sumsSolution = stringToPuzzle(sumsSolutionText);
+const sumsPuzzle = stringToPuzzle(sumsPuzzleText);
+if (!solutionFits("sums", sumsPuzzle, sumsSolution)) {
+  throw new Error("example Symmetric Sums solution does not fit the puzzle and rule");
+}
+const sums = verifyVariant("sums", sumsPuzzle);
+console.log("sums example", sums.clues, sums.solutions, sums.ok, sums.solution ? [...sums.solution].join("") : null);
+if (sums.clues !== 24) throw new Error("Symmetric Sums sample should have 24 clues");
+if (!sums.ok || sums.solutions !== 1) throw new Error("Symmetric Sums sample should be unique");
+if ([...sums.solution].join("") !== sumsSolutionText) {
+  throw new Error("Symmetric Sums sample solution does not match the expected grid");
+}
+
+const sumsBroken = sumsSolution.slice();
+sumsBroken[40] = 4;
+if (solutionFits("sums", sumsPuzzle, sumsBroken)) {
+  throw new Error("a grid that breaks the Symmetric Sums rule must be rejected");
+}
+
+const sumsEmpty = verifyVariant("sums", empty);
+console.log("sums empty solutions capped", sumsEmpty.solutions, "complete", sumsEmpty.complete);
+if (sumsEmpty.solutions < 2 || !sumsEmpty.complete) {
+  throw new Error("empty Symmetric Sums board should have multiple solutions");
+}
+
 console.log("variant oracle passed");
