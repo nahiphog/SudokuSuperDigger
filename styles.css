@@ -274,6 +274,52 @@ footer,
   border-color: var(--line);
 }
 
+.seed-box {
+  margin: 14px 0 4px;
+}
+
+.seed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.seed-label {
+  font-weight: 600;
+}
+
+.seed-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 4.6rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font: 0.92rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ink);
+  background: #fff;
+}
+
+.seed-input:disabled {
+  opacity: 0.7;
+}
+
+.seed-error,
+.seed-note {
+  margin: 8px 0 0;
+  min-height: 1.2em;
+}
+
+.seed-error {
+  color: var(--danger);
+}
+
+.seed-note {
+  color: var(--muted);
+}
+
 .btn-stop {
   background: #fff;
   color: var(--danger);

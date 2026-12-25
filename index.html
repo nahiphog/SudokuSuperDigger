@@ -95,6 +95,22 @@
           <button type="button" class="btn btn-primary" id="start-button">Generate puzzle</button>
           <button type="button" class="btn btn-stop" id="stop-button" disabled>Stop</button>
         </div>
+        <div class="seed-box">
+          <div class="seed-head">
+            <label class="seed-label" for="start-grid">Starting grid (optional)</label>
+            <button type="button" class="btn btn-secondary" id="clear-seed-button">Clear</button>
+          </div>
+          <textarea
+            id="start-grid"
+            class="seed-input"
+            rows="3"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="Paste 81 characters for this variant. Use 1–9 for givens and . or 0 for empty cells."
+          ></textarea>
+          <p class="seed-error" id="seed-error" role="alert"></p>
+          <p class="seed-note" id="seed-note"></p>
+        </div>
         <div class="progress" id="progress" hidden>
           <div class="progress-bar" aria-hidden="true"><span></span></div>
           <p class="progress-text" id="progress-text">Searching…</p>

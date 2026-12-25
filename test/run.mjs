@@ -15,4 +15,5 @@ run("oracle.mjs");
 run("variant-oracle.mjs");
 run("rating.mjs");
 run("gattai.mjs");
+run("seed.mjs");
 run("wasm-generate.mjs", ["4", "180000", String(Date.now())]);

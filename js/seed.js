@@ -1,0 +1,140 @@
+import { isValidGrid, solveOne, stringToPuzzle, verifyUnique } from "./solver.js";
+import { solutionFits, solveVariant, verifyVariant } from "./variant.js";
+import {
+  gattaiSolutionFits,
+  gattaiStringToPuzzle,
+  solveGattai,
+  verifyGattai,
+} from "./gattai.js";
+import {
+  gattaiRectSolutionFits,
+  gattaiRectStringToPuzzle,
+  solveGattaiRect,
+  verifyGattaiRect,
+} from "./gattai-rect.js";
+
+export function startingGridLength(variant) {
+  if (variant === "gattai") return 144;
+  if (variant === "gattai-rectangle") return 108;
+  return 81;
+}
+
+export function normalizeStartingGrid(text) {
+  return String(text || "").replace(/\s+/g, "");
+}
+
+function fail(message) {
+  const error = new Error(message);
+  error.seed = true;
+  throw error;
+}
+
+function parseGrid(variant, text) {
+  const length = startingGridLength(variant);
+  if (text.length !== length) {
+    fail(`Starting grid must be ${length} characters after removing spaces and line breaks.`);
+  }
+  for (const ch of text) {
+    if (ch !== "." && ch !== "0" && (ch < "1" || ch > "9")) {
+      fail("Starting grid may only contain digits 1–9, and . or 0 for empty cells.");
+    }
+  }
+  try {
+    if (variant === "gattai") return gattaiStringToPuzzle(text);
+    if (variant === "gattai-rectangle") return gattaiRectStringToPuzzle(text);
+    return stringToPuzzle(text);
+  } catch (err) {
+    fail(err && err.message ? err.message : "Starting grid could not be read.");
+  }
+}
+
+function isComplete(variant, puzzle) {
+  if (variant === "gattai") {
+    for (let i = 0; i < 144; i++) {
+      const row = (i / 12) | 0;
+      const col = i % 12;
+      const active = (row < 9 && col < 9) || (row >= 3 && col >= 3);
+      if (active && !puzzle[i]) return false;
+    }
+    return true;
+  }
+  for (let i = 0; i < puzzle.length; i++) if (!puzzle[i]) return false;
+  return true;
+}
+
+function emptyPuzzle(variant) {
+  return new Uint8Array(startingGridLength(variant));
+}
+
+function completedFits(variant, grid) {
+  const blank = emptyPuzzle(variant);
+  if (variant === "classic") return isValidGrid(grid);
+  if (variant === "gattai") return gattaiSolutionFits(blank, grid);
+  if (variant === "gattai-rectangle") return gattaiRectSolutionFits(blank, grid);
+  return solutionFits(variant, blank, grid);
+}
+
+function countAndSolve(variant, puzzle) {
+  if (variant === "classic") {
+    const checked = verifyUnique(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    const solution = new Uint8Array(81);
+    if (!solveOne(puzzle, solution)) return { solutions: 0, solution: null };
+    return { solutions: checked.solutions, solution };
+  }
+  if (variant === "gattai") {
+    const checked = verifyGattai(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveGattai(puzzle) };
+  }
+  if (variant === "gattai-rectangle") {
+    const checked = verifyGattaiRect(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveGattaiRect(puzzle) };
+  }
+  const checked = verifyVariant(variant, puzzle);
+  if (checked.solutions === 0) return { solutions: 0, solution: null };
+  if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+  return { solutions: checked.solutions, solution: solveVariant(variant, puzzle) };
+}
+
+export function analyzeStartingGrid(variant, raw) {
+  const text = normalizeStartingGrid(raw);
+  if (!text) return null;
+  const puzzle = parseGrid(variant, text);
+  if (isComplete(variant, puzzle)) {
+    if (!completedFits(variant, puzzle)) {
+      fail("This completed grid violates the selected variant's constraints.");
+    }
+    return {
+      kind: "complete",
+      puzzle,
+      solution: puzzle,
+      uniquePuzzle: null,
+      note: "",
+    };
+  }
+  const solved = countAndSolve(variant, puzzle);
+  if (!solved.solutions || !solved.solution) {
+    fail("This grid has no valid completion under the selected variant.");
+  }
+  if (solved.solutions === 1) {
+    return {
+      kind: "unique",
+      puzzle,
+      solution: solved.solution,
+      uniquePuzzle: puzzle,
+      note: "",
+    };
+  }
+  return {
+    kind: "multiple",
+    puzzle,
+    solution: solved.solution,
+    uniquePuzzle: null,
+    note: "Multiple completions — seeding from one valid solution",
+  };
+}

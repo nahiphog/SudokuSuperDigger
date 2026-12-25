@@ -27,6 +27,7 @@ import {
   gattaiRectStringToPuzzle,
   verifyGattaiRect,
 } from "./gattai-rect.js";
+import { analyzeStartingGrid, startingGridLength } from "./seed.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -50,6 +51,10 @@ const panel = {
   stringLabel: document.getElementById("string-label"),
   rules: document.getElementById("rules"),
   title: document.getElementById("search-title"),
+  seedInput: document.getElementById("start-grid"),
+  seedClear: document.getElementById("clear-seed-button"),
+  seedError: document.getElementById("seed-error"),
+  seedNote: document.getElementById("seed-note"),
   workers: [],
   puzzle: null,
   solution: null,
@@ -396,8 +401,15 @@ function setSearching(on) {
   panel.start.disabled = on;
   panel.stop.disabled = !on;
   panel.progress.hidden = !on;
+  panel.seedInput.disabled = on;
+  panel.seedClear.disabled = on;
   for (const button of chooser.querySelectorAll("button")) button.disabled = on;
   if (on) panel.status.textContent = "";
+}
+
+function updateSeedPlaceholder() {
+  const length = startingGridLength(variant);
+  panel.seedInput.placeholder = `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
 }
 
 function stopWorkers() {
@@ -626,6 +638,18 @@ function acceptPuzzle(msg) {
 
 function startSearch() {
   if (searching) return;
+  panel.seedError.textContent = "";
+  panel.seedNote.textContent = "";
+  let starting = null;
+  if (panel.seedInput.value.trim()) {
+    try {
+      starting = analyzeStartingGrid(variant, panel.seedInput.value);
+    } catch (err) {
+      panel.seedError.textContent = err && err.message ? err.message : "Starting grid could not be used.";
+      return;
+    }
+    if (starting && starting.note) panel.seedNote.textContent = starting.note;
+  }
   searchGen += 1;
   settled = false;
   pendingStop = "";
@@ -667,7 +691,24 @@ function startSearch() {
         if (msg.type === "error") fail(msg.message || "Search failed.");
       };
       worker.onerror = () => fail("A search worker failed to start.");
-      worker.postMessage({ type: "start", variant, seed, stream: i + 1 });
+      worker.postMessage({
+        type: "start",
+        variant,
+        seed,
+        stream: i + 1,
+        seedSolution: starting ? Array.from(starting.solution) : null,
+        seedPuzzle: starting && starting.uniquePuzzle ? Array.from(starting.uniquePuzzle) : null,
+      });
+    }
+    if (starting && starting.kind === "unique") {
+      acceptPuzzle({
+        clues: countBoardClues(starting.puzzle),
+        puzzle: boardString(starting.puzzle),
+        solution: boardString(starting.solution),
+      });
+      panel.seedNote.textContent = "Starting from this unique puzzle and its completed solution.";
+    } else if (starting && starting.kind === "complete") {
+      panel.seedNote.textContent = "Seeding the search from this completed grid.";
     }
   } catch (err) {
     fail(err && err.message ? err.message : "Could not start the search.");
@@ -701,6 +742,9 @@ function showVariant(next) {
   panel.solutionGrid.classList.toggle("gattai", slide || rect);
   panel.puzzleGrid.classList.toggle("rectangle", rect);
   panel.solutionGrid.classList.toggle("rectangle", rect);
+  updateSeedPlaceholder();
+  panel.seedError.textContent = "";
+  panel.seedNote.textContent = "";
   for (const button of chooser.querySelectorAll("button")) {
     const on = button.dataset.variant === variant;
     button.setAttribute("aria-pressed", on ? "true" : "false");
@@ -709,6 +753,13 @@ function showVariant(next) {
 }
 
 panel.start.addEventListener("click", startSearch);
+panel.seedClear.addEventListener("click", () => {
+  if (searching) return;
+  panel.seedInput.value = "";
+  panel.seedError.textContent = "";
+  panel.seedNote.textContent = "";
+  panel.seedInput.focus();
+});
 panel.stop.addEventListener("click", () => {
   if (!searching || settled || pendingStop) return;
   stopWorkers();

@@ -21,6 +21,8 @@ void host_breakthrough(int clues, int elapsed_ms);
 static u8 puzzle_out[108];
 static u8 solution_out[108];
 static u32 best_clues_value = 109;
+static u8 seed_best[N];
+static int seed_have_best = 0;
 
 static u8 house_cell[42][9];
 static int house_count;
@@ -551,6 +553,8 @@ static void publish(const u8 *givens, const u8 *solution, int clues) {
   last_pub_clues = clues;
   export_board(givens, solution);
   if ((u32)clues < best_clues_value) best_clues_value = (u32)clues;
+  for (int i = 0; i < N; i++) seed_best[i] = solution[i];
+  seed_have_best = 1;
   host_breakthrough(clues, 0);
 }
 
@@ -749,6 +753,129 @@ static int alt_escape(u8 *givens, u8 *solution) {
   return take_alternative(trial, solution);
 }
 
+static u8 seed_solution_board[108];
+static u8 seed_puzzle_board[108];
+static int seed_mode = 0;
+static int seed_gens = 0;
+static int seed_puzzle_done = 0;
+
+__attribute__((export_name("seed_solution_ptr")))
+u8 *seed_solution_ptr(void) { return seed_solution_board; }
+
+__attribute__((export_name("seed_puzzle_ptr")))
+u8 *seed_puzzle_ptr(void) { return seed_puzzle_board; }
+
+__attribute__((export_name("set_seed_mode")))
+void set_seed_mode(int mode) {
+  seed_mode = mode;
+  seed_gens = 0;
+  seed_puzzle_done = 0;
+  seed_have_best = 0;
+}
+
+static int seed_houses_ok(const u8 *grid) {
+  for (int h = 0; h < house_count; h++) {
+    u16 seen = 0;
+    for (int k = 0; k < 9; k++) {
+      u8 digit = grid[house_cell[h][k]];
+      if (digit < 1 || digit > 9) return 0;
+      u16 bit = (u16)(1u << (digit - 1));
+      if (seen & bit) return 0;
+      seen = (u16)(seen | bit);
+    }
+  }
+  return 1;
+}
+
+static int seed_take_alt(u8 *partial, u8 *solution) {
+  u8 other[N];
+  int n = count_solutions(partial, 2, solution, other);
+  if (n < 2) return 0;
+  int different = 0;
+  for (int i = 0; i < N; i++) if (other[i] != solution[i]) different = 1;
+  if (!different) return 0;
+  for (int i = 0; i < N; i++) solution[i] = other[i];
+  return 1;
+}
+
+static void seed_mutate(u8 *grid) {
+  int kind = (int)rng_bounded(4);
+  if (kind == 0 || kind == 1) {
+    u8 map[10];
+    for (int d = 0; d <= 9; d++) map[d] = (u8)d;
+    int a = 1 + (int)rng_bounded(9);
+    int b = 1 + (int)rng_bounded(9);
+    int c = 1 + (int)rng_bounded(9);
+    if (kind == 0 && a != b) {
+      map[a] = (u8)b;
+      map[b] = (u8)a;
+    } else if (kind == 1 && a != b && b != c && a != c) {
+      map[a] = (u8)b;
+      map[b] = (u8)c;
+      map[c] = (u8)a;
+    }
+    u8 trial[N];
+    for (int i = 0; i < N; i++) trial[i] = map[grid[i]];
+    if (seed_houses_ok(trial)) {
+      for (int i = 0; i < N; i++) grid[i] = trial[i];
+      return;
+    }
+  }
+  u8 partial[N];
+  for (int i = 0; i < N; i++) partial[i] = grid[i];
+  if (kind == 2) {
+    int start = rng_bounded(2) ? 9 : 0;
+    for (int r = start; r < start + 3; r++) {
+      for (int c = 0; c < 9; c++) partial[r * 9 + c] = 0;
+    }
+  } else {
+    int erase = 14 + (int)rng_bounded(12);
+    u8 order[N];
+    for (int i = 0; i < N; i++) order[i] = (u8)i;
+    shuffle_u8(order, N);
+    for (int k = 0; k < erase; k++) partial[order[k]] = 0;
+  }
+  seed_take_alt(partial, grid);
+}
+
+static int fill_seed_or_random(u8 *grid) {
+  if (!seed_mode) return fill_random(grid);
+  for (int i = 0; i < N; i++) {
+    if (seed_solution_board[i] < 1 || seed_solution_board[i] > 9) return 0;
+    grid[i] = seed_solution_board[i];
+  }
+  if (seed_have_best && (seed_gens & 1)) {
+    for (int i = 0; i < N; i++) grid[i] = seed_best[i];
+  }
+  seed_gens++;
+  if (seed_gens > 1) seed_mutate(grid);
+  return seed_houses_ok(grid);
+}
+
+static void seed_minimize(u8 *givens, const u8 *solution) {
+  u8 order[N];
+  for (int i = 0; i < N; i++) order[i] = (u8)i;
+  shuffle_u8(order, N);
+  for (int k = 0; k < N; k++) {
+    if (should_stop()) return;
+    int cell = order[k];
+    if (!givens[cell]) continue;
+    u8 saved = givens[cell];
+    givens[cell] = 0;
+    if (!unique_against(givens, solution)) givens[cell] = saved;
+  }
+}
+
+static int seed_load_puzzle(u8 *givens) {
+  if (seed_mode != 2 || seed_puzzle_done) return 0;
+  seed_puzzle_done = 1;
+  for (int i = 0; i < N; i++) {
+    u8 digit = seed_puzzle_board[i];
+    givens[i] = (digit >= 1 && digit <= 9) ? digit : 0;
+  }
+  return 1;
+}
+
 __attribute__((export_name("puzzle_ptr")))
 u8 *puzzle_ptr(void) { return puzzle_out; }
 
@@ -771,8 +898,22 @@ void run_search(u32 seed_lo, u32 seed_hi, u32 tid) {
   ua_count = 0;
   last_pub_clues = 999;
 
+  if (seed_mode == 2) {
+    int loaded = 1;
+    for (int i = 0; i < N; i++) {
+      if (seed_solution_board[i] < 1 || seed_solution_board[i] > 9) loaded = 0;
+      sol[i] = seed_solution_board[i];
+    }
+    if (loaded && seed_load_puzzle(puzzle)) {
+      current_sol_hash = hash_solution(sol);
+      seed_minimize(puzzle, sol);
+      int seed_clues = clue_total(puzzle);
+      if (!should_stop() && unique_against(puzzle, sol)) publish(puzzle, sol, seed_clues);
+    }
+  }
+
   while (!host_should_stop()) {
-    if (!fill_random(sol)) break;
+    if (!fill_seed_or_random(sol)) break;
     current_sol_hash = hash_solution(sol);
     dig(puzzle, sol);
     int clues = clue_total(puzzle);

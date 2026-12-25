@@ -240,6 +240,16 @@ export function gattaiSolutionFits(puzzle, solution) {
   return true;
 }
 
+export function solveGattai(puzzle) {
+  const started = startState(puzzle);
+  if (!started) return null;
+  const found = [];
+  search(started.values, started.cand, 1, found);
+  const solution = found[0] || null;
+  if (!solution || !gattaiSolutionFits(puzzle, solution)) return null;
+  return solution;
+}
+
 export function verifyGattai(puzzle) {
   const clues = gattaiClueCount(puzzle);
   const started = startState(puzzle);

@@ -397,7 +397,11 @@ static int gen_full_rec(State *s, Rng *r) {
     return 0;
 }
 
+static int seed_fill(uint8_t *out, Rng *r);
+static int seed_take_puzzle(uint8_t *out);
+
 static void gen_full_grid(uint8_t *out, Rng *r) {
+    if (seed_fill(out, r)) return;
     for (int attempt = 0; attempt < 10000; attempt++) {
         State s;
         for (int i = 0; i < 81; i++) { s.cand[i] = 0x1FF; s.val[i] = 0; }
@@ -865,7 +869,9 @@ static void worker(void *arg) {
         // other threads prioritize the shared 18-clue pool!
         int force_fresh = (ta->tid == 0 && rndn(&rng, 10) < 3);
         int gb = GLOBAL_BEST; int lo = (gb < 81) ? gb : POOL_LO; if (lo < 8) lo = 8; int hi = lo + 1;
-        if (!force_fresh && pool_pop(lo, cur, &rng)) {
+        if (seed_take_puzzle(cur)) {
+            cur_k = dig_to_minimal(cur, &rng);
+        } else if (!force_fresh && pool_pop(lo, cur, &rng)) {
             cur_k = clues_of(cur);
         } else if (!force_fresh && pool_pop(hi, cur, &rng)) {
             cur_k = clues_of(cur);
@@ -977,3 +983,102 @@ int run_search(uint32_t seed_lo, uint32_t seed_hi, int tid) {
 uint8_t *puzzle_ptr(void) { return WIN_PUZZLE; }
 uint8_t *solution_ptr(void) { return WIN_SOL; }
 int best_clues(void) { return GLOBAL_BEST; }
+
+static uint8_t SEED_SOL[81];
+static uint8_t SEED_PUZZLE[81];
+static int SEED_MODE = 0;
+static int SEED_GENS = 0;
+static int SEED_PUZZLE_DONE = 0;
+
+__attribute__((export_name("seed_solution_ptr")))
+uint8_t *seed_solution_ptr(void) { return SEED_SOL; }
+
+__attribute__((export_name("seed_puzzle_ptr")))
+uint8_t *seed_puzzle_ptr(void) { return SEED_PUZZLE; }
+
+__attribute__((export_name("set_seed_mode")))
+void set_seed_mode(int mode) {
+    SEED_MODE = mode;
+    SEED_GENS = 0;
+    SEED_PUZZLE_DONE = 0;
+}
+
+static int seed_take_puzzle(uint8_t *out) {
+    if (SEED_MODE != 2 || SEED_PUZZLE_DONE) return 0;
+    SEED_PUZZLE_DONE = 1;
+    memcpy(out, SEED_PUZZLE, 81);
+    return 1;
+}
+
+static int seed_grid_ok(const uint8_t *grid) {
+    for (int i = 0; i < 81; i++) if (grid[i] < 1 || grid[i] > 9) return 0;
+    return solve_count(grid, 1) == 1;
+}
+
+static void seed_apply_map(uint8_t *grid, const int *map) {
+    for (int i = 0; i < 81; i++) grid[i] = (uint8_t)map[grid[i]];
+}
+
+static int seed_fill(uint8_t *out, Rng *r) {
+    if (!SEED_MODE) return 0;
+    const uint8_t *base = SEED_SOL;
+    if (GLOBAL_BEST < 81 && (SEED_GENS & 1)) base = WIN_SOL;
+    memcpy(out, base, 81);
+    SEED_GENS++;
+    if (SEED_GENS == 1) return 1;
+
+    int map[10];
+    for (int d = 0; d <= 9; d++) map[d] = d;
+    int kind = rndn(r, 4);
+    if (kind == 0) {
+        int a = 1 + rndn(r, 9);
+        int b = 1 + rndn(r, 9);
+        if (a != b) { map[a] = b; map[b] = a; }
+    } else if (kind == 1) {
+        int a = 1 + rndn(r, 9);
+        int b = 1 + rndn(r, 9);
+        int c = 1 + rndn(r, 9);
+        if (a != b && b != c && a != c) { map[a] = b; map[b] = c; map[c] = a; }
+    }
+    if (kind <= 1) {
+        uint8_t trial[81];
+        memcpy(trial, out, 81);
+        seed_apply_map(trial, map);
+        if (seed_grid_ok(trial)) {
+            memcpy(out, trial, 81);
+            return 1;
+        }
+    }
+
+    if (kind == 2) {
+        uint8_t trial[81];
+        memcpy(trial, out, 81);
+        int band = rndn(r, 3);
+        int r1 = band * 3 + rndn(r, 3);
+        int r2 = band * 3 + rndn(r, 3);
+        if (r1 != r2) {
+            for (int c = 0; c < 9; c++) {
+                uint8_t t = trial[r1 * 9 + c];
+                trial[r1 * 9 + c] = trial[r2 * 9 + c];
+                trial[r2 * 9 + c] = t;
+            }
+            if (seed_grid_ok(trial)) {
+                memcpy(out, trial, 81);
+                return 1;
+            }
+        }
+    }
+
+    uint8_t partial[81];
+    memcpy(partial, out, 81);
+    int pos[81];
+    for (int i = 0; i < 81; i++) pos[i] = i;
+    shuffle(pos, 81, r);
+    int drop = 16 + rndn(r, 18);
+    if (drop > 40) drop = 40;
+    for (int k = 0; k < drop; k++) partial[pos[k]] = 0;
+    EnumCtx ctx;
+    solve_enum(partial, 12, 30000, &ctx, out, (uint32_t)rnd64(r));
+    if (ctx.has_alt > 0 && seed_grid_ok(ctx.alt_sol)) memcpy(out, ctx.alt_sol, 81);
+    return 1;
+}

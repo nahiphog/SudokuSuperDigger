@@ -83,7 +83,29 @@ function readGrid(instance, ptr, length) {
   return mem.slice(ptr, ptr + length);
 }
 
-async function search(variant, seed, tid) {
+function writeSeed(instance, seedSolution, seedPuzzle) {
+  if (!seedSolution) {
+    if (instance.exports.set_seed_mode) instance.exports.set_seed_mode(0);
+    return;
+  }
+  if (
+    !instance.exports.seed_solution_ptr ||
+    !instance.exports.seed_puzzle_ptr ||
+    !instance.exports.set_seed_mode
+  ) {
+    throw new Error("This search cannot use a starting grid.");
+  }
+  const memory = new Uint8Array(instance.exports.memory.buffer);
+  memory.set(seedSolution, instance.exports.seed_solution_ptr());
+  if (seedPuzzle) {
+    memory.set(seedPuzzle, instance.exports.seed_puzzle_ptr());
+    instance.exports.set_seed_mode(2);
+  } else {
+    instance.exports.set_seed_mode(1);
+  }
+}
+
+async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   stop = false;
   let instance;
   const gattai = variant === "gattai";
@@ -123,6 +145,8 @@ async function search(variant, seed, tid) {
     });
   });
 
+  writeSeed(instance, seedSolution, seedPuzzle);
+
   const value = BigInt(seed);
   instance.exports.run_search(
     Number(value & 0xffffffffn),
@@ -139,7 +163,7 @@ self.onmessage = (event) => {
     return;
   }
   if (msg.type === "start") {
-    search(msg.variant, msg.seed, msg.stream).catch((err) => {
+    search(msg.variant, msg.seed, msg.stream, msg.seedSolution, msg.seedPuzzle).catch((err) => {
       post({ type: "error", message: err && err.message ? err.message : String(err) });
     });
   }

@@ -98,6 +98,47 @@ export function gattaiRectSolutionFits(puzzle, solution) {
   return true;
 }
 
+export function solveGattaiRect(puzzle) {
+  const checked = verifyGattaiRect(puzzle);
+  if (checked.solutions === 1) return checked.solution;
+  if (checked.solutions === 0) return null;
+  const values = Uint8Array.from(puzzle);
+  for (let i = 0; i < 108; i++) {
+    if (!values[i]) continue;
+    for (const peer of PEERS[i]) {
+      if (values[peer] === values[i]) return null;
+    }
+  }
+  let solution = null;
+  function search() {
+    if (solution) return;
+    let best = -1;
+    let options = null;
+    for (let index = 0; index < 108; index++) {
+      if (values[index]) continue;
+      const possible = candidates(values, index);
+      if (!possible.length) return;
+      if (!options || possible.length < options.length) {
+        best = index;
+        options = possible;
+      }
+    }
+    if (best < 0) {
+      solution = values.slice();
+      return;
+    }
+    for (const digit of options) {
+      values[best] = digit;
+      search();
+      values[best] = 0;
+      if (solution) return;
+    }
+  }
+  search();
+  if (!solution || !gattaiRectSolutionFits(puzzle, solution)) return null;
+  return solution;
+}
+
 export function verifyGattaiRect(puzzle) {
   const clues = gattaiRectClueCount(puzzle);
   const values = Uint8Array.from(puzzle);

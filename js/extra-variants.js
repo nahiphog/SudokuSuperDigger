@@ -756,6 +756,16 @@ function clueCount(puzzle) {
   return n;
 }
 
+export function solveExtra(variant, puzzle) {
+  const solution = new Uint8Array(81);
+  let found = false;
+  if (variant === "one-of-each") found = findOneOfEach(puzzle, solution);
+  else if (variant === "anti-knight-or-anti-king") found = findEither(puzzle, solution);
+  else found = findKind(variant, puzzle, solution);
+  if (!found || !extraFits(variant, puzzle, solution)) return null;
+  return solution;
+}
+
 export function verifyExtra(variant, puzzle) {
   const clues = clueCount(puzzle);
   let solutions = 0;
