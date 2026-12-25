@@ -367,6 +367,11 @@ footer,
   background: transparent;
 }
 
+.grid.gattai.rectangle {
+  width: min(100%, 360px);
+  grid-template-columns: repeat(9, 1fr);
+}
+
 .grid.gattai .cell,
 .grid.gattai .cell:nth-child(n) {
   font-size: clamp(0.72rem, 2.6vw, 1.05rem);

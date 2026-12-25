@@ -34,9 +34,13 @@ const expectedInternal = {
 };
 
 for (const [variant, mode] of Object.entries(RATING_MODE)) {
+  if (ratingMode(variant) !== mode) throw new Error("ratingMode mismatch for " + variant);
+  if (variant === "gattai" || variant === "gattai-rectangle") {
+    console.log("map", variant, mode, "-> walkthrough");
+    continue;
+  }
   const internal = g.__variant(mode);
   console.log("map", variant, mode, "->", internal);
-  if (ratingMode(variant) !== mode) throw new Error("ratingMode mismatch for " + variant);
   if (internal !== expectedInternal[variant]) {
     throw new Error(`${variant} mapped to ${internal}, expected ${expectedInternal[variant]}`);
   }

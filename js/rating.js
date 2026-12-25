@@ -23,6 +23,7 @@ export const RATING_MODE = {
   "non-consecutive": "non-consecutive",
   "disjoint-groups": "disjoint-groups",
   gattai: "gattai",
+  "gattai-rectangle": "gattai-rectangle",
 };
 
 export function ratingMode(variant) {

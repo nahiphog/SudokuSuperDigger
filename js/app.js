@@ -9,6 +9,8 @@ import {
   renderGattaiPuzzleGrid,
   renderGattaiSolutionGrid,
   renderPuzzleGrid,
+  renderRectPuzzleGrid,
+  renderRectSolutionGrid,
   renderSolutionGrid,
 } from "./board.js";
 import {
@@ -18,6 +20,13 @@ import {
   gattaiStringToPuzzle,
   verifyGattai,
 } from "./gattai.js";
+import {
+  gattaiRectClueCount,
+  gattaiRectClueSplit,
+  gattaiRectPuzzleToString,
+  gattaiRectStringToPuzzle,
+  verifyGattaiRect,
+} from "./gattai-rect.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -32,6 +41,8 @@ const panel = {
   solutionGrid: document.getElementById("solution-grid"),
   clueCount: document.getElementById("clue-count"),
   difficulty: document.getElementById("difficulty"),
+  puzzleCaption: document.getElementById("puzzle-caption"),
+  solutionCaption: document.getElementById("solution-caption"),
   puzzleString: document.getElementById("puzzle-string"),
   copyText: document.getElementById("copy-text-button"),
   copyImage: document.getElementById("copy-image-button"),
@@ -234,32 +245,58 @@ const copy = {
   },
   gattai: {
     eyebrow: "Overlapping",
-    title: "Gattai search",
+    title: "Gattai slide search",
     lede:
-      "Search for a Gattai Sudoku with as few givens as possible. Two 9×9 grids share a 6×6 center. The search keeps going until you press Stop.",
+      "Search for a Gattai slide Sudoku with as few givens as possible. Two 9×9 grids share a 6×6 center. The search keeps going until you press Stop.",
     rules:
       "Two overlapping 9×9 Sudoku grids sharing a 6×6 center (126 active cells). Normal sudoku rules apply independently to both 9×9 grids.",
   },
+  "gattai-rectangle": {
+    eyebrow: "Overlapping",
+    title: "Gattai rectangle search",
+    lede:
+      "Search for a Gattai rectangle Sudoku with as few givens as possible. Two 9×9 grids share a 6×9 band. The search keeps going until you press Stop.",
+    rules:
+      "Two overlapping 9×9 Sudoku grids on a 12×9 board (108 active cells), sharing rows 4 through 9. Normal sudoku rules apply independently to both 9×9 grids.",
+  },
 };
 
+function isSlide() {
+  return variant === "gattai";
+}
+
+function isRect() {
+  return variant === "gattai-rectangle";
+}
+
 function clueCap() {
-  return variant === "gattai" ? 126 : 81;
+  if (isSlide()) return 126;
+  if (isRect()) return 108;
+  return 81;
 }
 
 function boardLength() {
-  return variant === "gattai" ? 144 : 81;
+  if (isSlide()) return 144;
+  if (isRect()) return 108;
+  return 81;
 }
 
 function parseBoard(text) {
-  return variant === "gattai" ? gattaiStringToPuzzle(text) : stringToPuzzle(text);
+  if (isSlide()) return gattaiStringToPuzzle(text);
+  if (isRect()) return gattaiRectStringToPuzzle(text);
+  return stringToPuzzle(text);
 }
 
 function boardString(puzzle) {
-  return variant === "gattai" ? gattaiPuzzleToString(puzzle) : puzzleToString(puzzle);
+  if (isSlide()) return gattaiPuzzleToString(puzzle);
+  if (isRect()) return gattaiRectPuzzleToString(puzzle);
+  return puzzleToString(puzzle);
 }
 
 function countBoardClues(puzzle) {
-  return variant === "gattai" ? gattaiClueCount(puzzle) : clueCount(puzzle);
+  if (isSlide()) return gattaiClueCount(puzzle);
+  if (isRect()) return gattaiRectClueCount(puzzle);
+  return clueCount(puzzle);
 }
 
 function hasBest() {
@@ -288,7 +325,8 @@ function markDiagonals() {
 }
 
 function verifyPuzzle(puzzle) {
-  if (variant === "gattai") return verifyGattai(puzzle);
+  if (isSlide()) return verifyGattai(puzzle);
+  if (isRect()) return verifyGattaiRect(puzzle);
   if (variant === "classic") {
     const result = verifyUnique(puzzle);
     result.ok = Boolean(result.complete && result.unique && result.solution);
@@ -324,12 +362,23 @@ function showBoard(puzzleStr, check, rating) {
   const puzzle = parseBoard(puzzleStr);
   panel.puzzle = puzzle;
   panel.solution = check.solution;
-  if (variant === "gattai") {
+  if (isSlide()) {
     renderGattaiPuzzleGrid(panel.puzzleGrid, puzzle);
     renderGattaiSolutionGrid(panel.solutionGrid, puzzle, check.solution);
     const split = gattaiClueSplit(puzzle);
     panel.clueCount.textContent = `${check.clues} clues · Grid 1 ${split.g1} · overlap ${split.overlap} · Grid 2 ${split.g2}`;
+    panel.puzzleCaption.textContent = "Gattai slide puzzle";
+    panel.solutionCaption.textContent = "Gattai slide solution";
+  } else if (isRect()) {
+    renderRectPuzzleGrid(panel.puzzleGrid, puzzle);
+    renderRectSolutionGrid(panel.solutionGrid, puzzle, check.solution);
+    const split = gattaiRectClueSplit(puzzle);
+    panel.clueCount.textContent = `${check.clues} clues · top ${split.top} · overlap ${split.overlap} · bottom ${split.bottom}`;
+    panel.puzzleCaption.textContent = "Gattai rectangle puzzle";
+    panel.solutionCaption.textContent = "Gattai rectangle solution";
   } else {
+    panel.puzzleCaption.textContent = "Puzzle";
+    panel.solutionCaption.textContent = "Solution";
     renderPuzzleGrid(panel.puzzleGrid, puzzle, markDiagonals());
     renderSolutionGrid(panel.solutionGrid, puzzle, check.solution, markDiagonals());
     panel.clueCount.textContent = `${check.clues} clues`;
@@ -641,16 +690,17 @@ function showVariant(next) {
   panel.times.replaceChildren();
   panel.status.textContent = "";
   panel.difficulty.textContent = "";
-  const gattai = variant === "gattai";
-  panel.stringLabel.textContent = gattai ? "144-character string" : "81-character string";
-  panel.copyText.textContent = gattai ? "Copy 144-char string" : "Copy 81-char string";
+  const slide = isSlide();
+  const rect = isRect();
+  panel.stringLabel.textContent = slide ? "144-character string" : rect ? "108-character string" : "81-character string";
+  panel.copyText.textContent = slide ? "Copy 144-char string" : rect ? "Copy 108-char string" : "Copy 81-char string";
   panel.copyText.dataset.label = panel.copyText.textContent;
-  panel.puzzleGrid.classList.toggle("gattai", gattai);
-  panel.solutionGrid.classList.toggle("gattai", gattai);
-  if (!gattai) {
-    panel.puzzleGrid.classList.remove("gattai");
-    panel.solutionGrid.classList.remove("gattai");
-  }
+  panel.puzzleCaption.textContent = slide ? "Gattai slide puzzle" : rect ? "Gattai rectangle puzzle" : "Puzzle";
+  panel.solutionCaption.textContent = slide ? "Gattai slide solution" : rect ? "Gattai rectangle solution" : "Solution";
+  panel.puzzleGrid.classList.toggle("gattai", slide || rect);
+  panel.solutionGrid.classList.toggle("gattai", slide || rect);
+  panel.puzzleGrid.classList.toggle("rectangle", rect);
+  panel.solutionGrid.classList.toggle("rectangle", rect);
   for (const button of chooser.querySelectorAll("button")) {
     const on = button.dataset.variant === variant;
     button.setAttribute("aria-pressed", on ? "true" : "false");
@@ -683,10 +733,10 @@ panel.copyImage.addEventListener("click", async () => {
   try {
     const result = await copyGridImage(
       panel.puzzle,
-      variant === "gattai" ? panel.solution : null,
+      isSlide() || isRect() ? panel.solution : null,
       markDiagonals(),
-      `${variant}-puzzle.png`,
-      variant === "gattai"
+      isSlide() ? "gattai-slide.png" : isRect() ? "gattai-rectangle.png" : `${variant}-puzzle.png`,
+      isSlide() ? "slide" : isRect() ? "rectangle" : ""
     );
     if (result.copied) flashButton(panel.copyImage, "Copied");
     else {

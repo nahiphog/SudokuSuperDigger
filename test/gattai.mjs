@@ -8,6 +8,13 @@ import {
   gattaiStringToPuzzle,
   verifyGattai,
 } from "../js/gattai.js";
+import {
+  GATTAI_RECT_UNITS,
+  gattaiRectClueCount,
+  gattaiRectPuzzleToString,
+  gattaiRectStringToPuzzle,
+  verifyGattaiRect,
+} from "../js/gattai-rect.js";
 
 if (GATTAI_UNITS.length !== 50) throw new Error("expected 50 houses");
 if (GATTAI_ACTIVE.length !== 126) throw new Error("expected 126 active cells");
@@ -71,4 +78,17 @@ for (const file of ["gattai-remote-pairs.js", "gattai-phistomefel-ring.js", "gat
 }
 const rated = context.rateGattai(puzzleText, solutionText);
 if (!rated.rating || !Number.isFinite(rated.score)) throw new Error("rating failed");
-console.log("gattai ok", rated.rating, rated.score);
+console.log("gattai slide ok", rated.rating, rated.score);
+
+const rectPuzzle =
+  "9......7......4...1.......95....34...2..............91..6..8..7.3.9.2..........65...5.....2............1....";
+const rectSolution =
+  "943816572267594138158237649579123486621489753384675291416358927735962814892741365148597632257836149963214578";
+const rect = gattaiRectStringToPuzzle(rectPuzzle);
+const rectCheck = verifyGattaiRect(rect);
+if (!rectCheck.ok || rectCheck.solutions !== 1) throw new Error("rectangle puzzle is not unique");
+if (gattaiRectPuzzleToString(rectCheck.solution) !== rectSolution) throw new Error("rectangle solution mismatch");
+if (GATTAI_RECT_UNITS.length !== 42) throw new Error("expected 42 rectangle houses");
+const rectRated = context.rateGattai(rectPuzzle, rectSolution, "rectangle");
+if (!rectRated.rating || !Number.isFinite(rectRated.score)) throw new Error("rectangle rating failed");
+console.log("gattai rectangle ok", rectRated.rating, rectRated.score, gattaiRectClueCount(rect));

@@ -1,14 +1,18 @@
 // Gattai difficulty rating, matching nahiphog/GattaiSudoku walkthrough scores.
-function rateGattai(puzzleText, solutionText) {
+function rateGattai(puzzleText, solutionText, layout = "slide") {
   const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const rectangle = layout === "rectangle";
+  const width = rectangle ? 9 : 12;
+  const size = rectangle ? 108 : 144;
+  const grids = rectangle ? [["Grid 1", 0, 0], ["Grid 2", 3, 0]] : [["Grid 1", 0, 0], ["Grid 2", 3, 3]];
   const units = [];
-  for (const [name, rowOffset, columnOffset] of [["Grid 1", 0, 0], ["Grid 2", 3, 3]]) {
+  for (const [name, rowOffset, columnOffset] of grids) {
     for (let number = 0; number < 9; number += 1) {
-      units.push([`${name} row ${number + 1}`, Array.from({ length: 9 }, (_, column) => (rowOffset + number) * 12 + columnOffset + column)]);
-      units.push([`${name} column ${number + 1}`, Array.from({ length: 9 }, (_, row) => (rowOffset + row) * 12 + columnOffset + number)]);
+      units.push([`${name} row ${number + 1}`, Array.from({ length: 9 }, (_, column) => (rowOffset + number) * width + columnOffset + column)]);
+      units.push([`${name} column ${number + 1}`, Array.from({ length: 9 }, (_, row) => (rowOffset + row) * width + columnOffset + number)]);
     }
     for (let boxRow = 0; boxRow < 3; boxRow += 1) for (let boxColumn = 0; boxColumn < 3; boxColumn += 1) {
-      units.push([`${name} house ${boxRow + 1},${boxColumn + 1}`, Array.from({ length: 9 }, (_, cell) => (rowOffset + boxRow * 3 + Math.floor(cell / 3)) * 12 + columnOffset + boxColumn * 3 + cell % 3)]);
+      units.push([`${name} house ${boxRow + 1},${boxColumn + 1}`, Array.from({ length: 9 }, (_, cell) => (rowOffset + boxRow * 3 + Math.floor(cell / 3)) * width + columnOffset + boxColumn * 3 + cell % 3)]);
     }
   }
   const active = [...new Set(units.flatMap(([, unit]) => unit))];
@@ -17,7 +21,7 @@ function rateGattai(puzzleText, solutionText) {
 
   const puzzle = Array.from(puzzleText, (ch, index) => (ch >= "1" && ch <= "9" ? Number(ch) : 0));
   const solution = Array.from(solutionText, (ch) => (ch >= "1" && ch <= "9" ? Number(ch) : 0));
-  const working = Array(144).fill(0);
+  const working = Array(size).fill(0);
   for (const index of active) if (puzzle[index]) working[index] = puzzle[index];
 
   const candidatesFor = index => {
@@ -96,8 +100,8 @@ function rateGattai(puzzleText, solutionText) {
         for (const digit of digits) {
           const positions = box.filter(index => notes[index]?.has(digit));
           if (positions.length < 2) continue;
-          const rows = [...new Set(positions.map(index => Math.floor(index / 12) - rowOffset))];
-          const columns = [...new Set(positions.map(index => index % 12 - columnOffset))];
+          const rows = [...new Set(positions.map(index => Math.floor(index / width) - rowOffset))];
+          const columns = [...new Set(positions.map(index => index % width - columnOffset))];
           if (rows.length === 1) {
             const row = units.find(([label]) => label === `${grid} row ${rows[0] + 1}`)[1];
             const changes = row.filter(index => !box.includes(index) && notes[index]?.has(digit)).map(index => ({ index, digit }));
@@ -114,8 +118,8 @@ function rateGattai(puzzleText, solutionText) {
         const house = units.find(([label]) => label === `${grid} ${axis} ${number + 1}`)[1];
         const positions = house.filter(index => notes[index]?.has(digit));
         if (positions.length < 2) continue;
-        const boxRows = [...new Set(positions.map(index => Math.floor((Math.floor(index / 12) - rowOffset) / 3)))];
-        const boxColumns = [...new Set(positions.map(index => Math.floor((index % 12 - columnOffset) / 3)))];
+        const boxRows = [...new Set(positions.map(index => Math.floor((Math.floor(index / width) - rowOffset) / 3)))];
+        const boxColumns = [...new Set(positions.map(index => Math.floor((index % width - columnOffset) / 3)))];
         if (boxRows.length !== 1 || boxColumns.length !== 1) continue;
         const box = units.find(([label]) => label === `${grid} house ${boxRows[0] + 1},${boxColumns[0] + 1}`)[1];
         const changes = box.filter(index => !house.includes(index) && notes[index]?.has(digit)).map(index => ({ index, digit }));
@@ -126,12 +130,12 @@ function rateGattai(puzzleText, solutionText) {
   }
   function basicFish() {
     const names = { 2: "X-Wing", 3: "Swordfish", 4: "Jellyfish" };
-    for (const [, rowOffset, columnOffset] of [["Grid 1", 0, 0], ["Grid 2", 3, 3]]) for (const digit of digits) for (const size of [2, 3, 4]) for (const byRows of [true, false]) {
+    for (const [, rowOffset, columnOffset] of grids) for (const digit of digits) for (const size of [2, 3, 4]) for (const byRows of [true, false]) {
       const patterns = [];
       for (let base = 0; base < 9; base += 1) {
         const covers = Array.from({ length: 9 }, (_, cover) => cover).filter(cover => {
           const row = byRows ? base : cover, column = byRows ? cover : base;
-          return notes[(rowOffset + row) * 12 + columnOffset + column]?.has(digit);
+          return notes[(rowOffset + row) * width + columnOffset + column]?.has(digit);
         });
         if (covers.length >= 2 && covers.length <= size) patterns.push({ base, covers });
       }
@@ -141,7 +145,7 @@ function rateGattai(puzzleText, solutionText) {
         const bases = new Set(group.map(pattern => pattern.base)), changes = [];
         for (const cover of coverSet) for (let base = 0; base < 9; base += 1) {
           if (bases.has(base)) continue;
-          const row = byRows ? base : cover, column = byRows ? cover : base, index = (rowOffset + row) * 12 + columnOffset + column;
+            const row = byRows ? base : cover, column = byRows ? cover : base, index = (rowOffset + row) * width + columnOffset + column;
           if (notes[index]?.has(digit)) changes.push({ index, digit });
         }
         if (eliminate(names[size], changes)) return true;
@@ -150,12 +154,12 @@ function rateGattai(puzzleText, solutionText) {
     return false;
   }
   function skyscraper() {
-    for (const [, rowOffset, columnOffset] of [["Grid 1", 0, 0], ["Grid 2", 3, 3]]) for (const digit of digits) for (const byRows of [true, false]) {
+    for (const [, rowOffset, columnOffset] of grids) for (const digit of digits) for (const byRows of [true, false]) {
       const pairs = [];
       for (let unit = 0; unit < 9; unit += 1) {
         const positions = Array.from({ length: 9 }, (_, position) => position).filter(position => {
           const row = byRows ? unit : position, column = byRows ? position : unit;
-          return notes[(rowOffset + row) * 12 + columnOffset + column]?.has(digit);
+          return notes[(rowOffset + row) * width + columnOffset + column]?.has(digit);
         });
         if (positions.length === 2) pairs.push({ unit, positions });
       }
@@ -165,7 +169,7 @@ function rateGattai(puzzleText, solutionText) {
         if (shared.length !== 1) continue;
         const cellFor = (unit, position) => {
           const row = byRows ? unit : position, column = byRows ? position : unit;
-          return (rowOffset + row) * 12 + columnOffset + column;
+          return (rowOffset + row) * width + columnOffset + column;
         };
         const roofs = [cellFor(first.unit, first.positions.find(position => position !== shared[0])), cellFor(second.unit, second.positions.find(position => position !== shared[0]))];
         const pattern = [cellFor(first.unit, shared[0]), cellFor(second.unit, shared[0]), ...roofs];
@@ -176,23 +180,23 @@ function rateGattai(puzzleText, solutionText) {
     return false;
   }
   function twoStringKite() {
-    for (const [, rowOffset, columnOffset] of [["Grid 1", 0, 0], ["Grid 2", 3, 3]]) for (const digit of digits) {
+    for (const [, rowOffset, columnOffset] of grids) for (const digit of digits) {
       const rowPairs = [], columnPairs = [];
       for (let row = 0; row < 9; row += 1) {
-        const columns = Array.from({ length: 9 }, (_, column) => column).filter(column => notes[(rowOffset + row) * 12 + columnOffset + column]?.has(digit));
+        const columns = Array.from({ length: 9 }, (_, column) => column).filter(column => notes[(rowOffset + row) * width + columnOffset + column]?.has(digit));
         if (columns.length === 2) rowPairs.push({ row, columns });
       }
       for (let column = 0; column < 9; column += 1) {
-        const rows = Array.from({ length: 9 }, (_, row) => row).filter(row => notes[(rowOffset + row) * 12 + columnOffset + column]?.has(digit));
+        const rows = Array.from({ length: 9 }, (_, row) => row).filter(row => notes[(rowOffset + row) * width + columnOffset + column]?.has(digit));
         if (rows.length === 2) columnPairs.push({ column, rows });
       }
       for (const rowPair of rowPairs) for (const columnPair of columnPairs) for (const rowColumn of rowPair.columns) for (const columnRow of columnPair.rows) {
         if (Math.floor(rowPair.row / 3) !== Math.floor(columnRow / 3) || Math.floor(rowColumn / 3) !== Math.floor(columnPair.column / 3)) continue;
-        const baseA = (rowOffset + rowPair.row) * 12 + columnOffset + rowColumn;
-        const baseB = (rowOffset + columnRow) * 12 + columnOffset + columnPair.column;
+        const baseA = (rowOffset + rowPair.row) * width + columnOffset + rowColumn;
+        const baseB = (rowOffset + columnRow) * width + columnOffset + columnPair.column;
         if (baseA === baseB) continue;
-        const roofA = (rowOffset + rowPair.row) * 12 + columnOffset + rowPair.columns.find(column => column !== rowColumn);
-        const roofB = (rowOffset + columnPair.rows.find(row => row !== columnRow)) * 12 + columnOffset + columnPair.column;
+        const roofA = (rowOffset + rowPair.row) * width + columnOffset + rowPair.columns.find(column => column !== rowColumn);
+        const roofB = (rowOffset + columnPair.rows.find(row => row !== columnRow)) * width + columnOffset + columnPair.column;
         const changes = active.filter(index => index !== roofA && index !== roofB && notes[index]?.has(digit) && peersFor(index).includes(roofA) && peersFor(index).includes(roofB)).map(index => ({ index, digit }));
         if (eliminate("2-String Kite", changes)) return true;
       }
@@ -254,7 +258,7 @@ function rateGattai(puzzleText, solutionText) {
     return eliminate("Remote Pairs", result.eliminations);
   }
   function phistomefelRing() {
-    const result = findPhistomefelRing(working, notes);
+    const result = findPhistomefelRing(working, notes, grids.map(([, rowOffset, columnOffset]) => [rowOffset, columnOffset]), width);
     if (!result) return false;
     return eliminate("Phistomefel Ring", result.eliminations);
   }

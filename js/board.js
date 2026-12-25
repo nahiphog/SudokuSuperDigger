@@ -105,7 +105,7 @@ export function renderGattaiSolutionGrid(gridEl, puzzle, solution) {
 }
 
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
-  gridEl.classList.remove("gattai");
+  gridEl.classList.remove("gattai", "rectangle");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -122,7 +122,7 @@ export function renderPuzzleGrid(gridEl, puzzle, marked) {
 }
 
 export function renderSolutionGrid(gridEl, puzzle, solution, marked) {
-  gridEl.classList.remove("gattai");
+  gridEl.classList.remove("gattai", "rectangle");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -227,18 +227,29 @@ function drawGattaiGrid(ctx, puzzle, solution, originX, originY, size) {
   }
 }
 
-export function gattaiPngBlob(puzzle, solution) {
+function drawCaption(ctx, text, x, y, width) {
+  ctx.fillStyle = "#1d1914";
+  ctx.font = `600 22px "Avenir Next", "Segoe UI", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + width / 2, y);
+}
+
+export function gattaiPngBlob(puzzle, solution, title = "Gattai slide") {
   const size = 480;
   const pad = 24;
   const gap = 28;
+  const header = 36;
   const canvas = document.createElement("canvas");
   canvas.width = pad * 2 + size * 2 + gap;
-  canvas.height = pad * 2 + size;
+  canvas.height = pad * 2 + header + size;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#fffdf8";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawGattaiGrid(ctx, puzzle, null, pad, pad, size);
-  drawGattaiGrid(ctx, puzzle, solution, pad + size + gap, pad, size);
+  drawCaption(ctx, `${title} puzzle`, pad, pad + 12, size);
+  drawCaption(ctx, `${title} solution`, pad + size + gap, pad + 12, size);
+  drawGattaiGrid(ctx, puzzle, null, pad, pad + header, size);
+  drawGattaiGrid(ctx, puzzle, solution, pad + size + gap, pad + header, size);
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (blob) resolve(blob);
@@ -280,8 +291,128 @@ export async function copyText(text) {
   await navigator.clipboard.writeText(text);
 }
 
-export async function copyGridImage(puzzle, solution, marked, filename, gattai) {
-  const blobPromise = gattai ? gattaiPngBlob(puzzle, solution) : gridPngBlob(puzzle, solution, marked);
+function decorateRectCell(cell, index) {
+  const row = (index / 9) | 0;
+  const column = index % 9;
+  if (row >= 3 && row <= 8) cell.classList.add("overlap");
+  if (column === 0) cell.classList.add("edge-left");
+  if (column === 8 || column % 3 === 2) cell.classList.add("edge-right");
+  if (row === 0) cell.classList.add("edge-top");
+  if (row === 11 || row % 3 === 2) cell.classList.add("edge-bottom");
+}
+
+export function renderRectPuzzleGrid(gridEl, puzzle) {
+  gridEl.replaceChildren();
+  gridEl.classList.add("gattai", "rectangle");
+  for (let i = 0; i < 108; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateRectCell(cell, i);
+    if (puzzle[i]) {
+      cell.textContent = String(puzzle[i]);
+      cell.classList.add("given");
+    }
+    gridEl.appendChild(cell);
+  }
+}
+
+export function renderRectSolutionGrid(gridEl, puzzle, solution) {
+  gridEl.replaceChildren();
+  gridEl.classList.add("gattai", "rectangle");
+  for (let i = 0; i < 108; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateRectCell(cell, i);
+    cell.textContent = String(solution[i]);
+    cell.classList.add(puzzle[i] ? "given" : "filled");
+    gridEl.appendChild(cell);
+  }
+}
+
+function drawRectGrid(ctx, puzzle, solution, originX, originY, size) {
+  const cell = size / 9;
+  const height = cell * 12;
+  for (let i = 0; i < 108; i++) {
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const x = originX + c * cell;
+    const y = originY + r * cell;
+    ctx.fillStyle = r >= 3 && r <= 8 ? "#f4efe4" : "#ffffff";
+    ctx.fillRect(x, y, cell, cell);
+    const right = c === 8 || c % 3 === 2;
+    const down = r === 11 || r % 3 === 2;
+    if (c === 0 || r === 0) {
+      ctx.strokeStyle = "#1d1914";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      if (c === 0) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x, y + cell);
+      }
+      if (r === 0) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + cell, y);
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = right ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = right ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x + cell, y);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    ctx.strokeStyle = down ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = down ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    const given = puzzle[i];
+    const digit = solution ? solution[i] : given;
+    if (!digit) continue;
+    ctx.fillStyle = solution && !given ? "#1d4ed8" : "#1d1914";
+    ctx.font = `${solution && !given ? 500 : 700} ${Math.round(cell * 0.52)}px "Avenir Next", "Segoe UI", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(digit), x + cell / 2, y + cell / 2 + 1);
+  }
+  return height;
+}
+
+export function rectPngBlob(puzzle, solution) {
+  const cell = 42;
+  const width = cell * 9;
+  const height = cell * 12;
+  const pad = 24;
+  const gap = 28;
+  const header = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + width * 2 + gap;
+  canvas.height = pad * 2 + header + height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, "Gattai rectangle puzzle", pad, pad + 12, width);
+  drawCaption(ctx, "Gattai rectangle solution", pad + width + gap, pad + 12, width);
+  drawRectGrid(ctx, puzzle, null, pad, pad + header, width);
+  drawRectGrid(ctx, puzzle, solution, pad + width + gap, pad + header, width);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
+export async function copyGridImage(puzzle, solution, marked, filename, kind) {
+  const blobPromise =
+    kind === "rectangle"
+      ? rectPngBlob(puzzle, solution)
+      : kind === "slide" || kind === true
+        ? gattaiPngBlob(puzzle, solution, "Gattai slide")
+        : gridPngBlob(puzzle, solution, marked);
   const canWriteImage =
     typeof ClipboardItem === "function" &&
     navigator.clipboard &&
