@@ -11,7 +11,9 @@ const file =
         ? "search_queen.wasm"
         : workerData.variant === "dutch"
           ? "search_dutch.wasm"
-          : "search_anti.wasm";
+          : workerData.variant === "pole"
+            ? "search_pole.wasm"
+            : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const started = Date.now();
 let instance;

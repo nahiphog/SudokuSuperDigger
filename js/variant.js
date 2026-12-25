@@ -278,13 +278,82 @@ function dutchProp(s) {
   return true;
 }
 
-function propagate(s, units, anti, queen, dutch) {
+function poleCanBe(s, cell, digit) {
+  if (s.val[cell]) return s.val[cell] === digit;
+  return (s.cand[cell] & (1 << (digit - 1))) !== 0;
+}
+
+function poleForce(s, cell, digit) {
+  const bit = 1 << (digit - 1);
+  if (s.val[cell]) return s.val[cell] === digit;
+  return assignCell(s, cell, bit);
+}
+
+function poleRemove(s, cell, digit) {
+  const bit = 1 << (digit - 1);
+  if (s.val[cell]) return s.val[cell] !== digit;
+  if ((s.cand[cell] & bit) === 0) return true;
+  return narrow(s, cell, s.cand[cell] & ~bit);
+}
+
+function poleProp(s) {
+  for (let r = 0; r < 9; r++) {
+    const left = r * 9;
+    let ones = 0;
+    let oneCol = -1;
+    for (let c = 0; c < 9; c++) {
+      if (s.val[r * 9 + c] === 1) {
+        ones++;
+        oneCol = c;
+      }
+    }
+    if (ones > 1) return false;
+    if (ones === 1 && !poleForce(s, left, oneCol + 1)) return false;
+    if (!s.val[left]) {
+      let mask = 0;
+      for (let c = 0; c < 9; c++) if (poleCanBe(s, r * 9 + c, 1)) mask |= 1 << c;
+      if (!narrow(s, left, mask)) return false;
+    }
+    if (s.val[left]) {
+      const c = s.val[left] - 1;
+      if (!poleForce(s, r * 9 + c, 1)) return false;
+      for (let c2 = 0; c2 < 9; c2++) if (c2 !== c && !poleRemove(s, r * 9 + c2, 1)) return false;
+    }
+  }
+  for (let c = 0; c < 9; c++) {
+    const top = c;
+    let ones = 0;
+    let oneRow = -1;
+    for (let r = 0; r < 9; r++) {
+      if (s.val[r * 9 + c] === 1) {
+        ones++;
+        oneRow = r;
+      }
+    }
+    if (ones > 1) return false;
+    if (ones === 1 && !poleForce(s, top, oneRow + 1)) return false;
+    if (!s.val[top]) {
+      let mask = 0;
+      for (let r = 0; r < 9; r++) if (poleCanBe(s, r * 9 + c, 1)) mask |= 1 << r;
+      if (!narrow(s, top, mask)) return false;
+    }
+    if (s.val[top]) {
+      const r = s.val[top] - 1;
+      if (!poleForce(s, r * 9 + c, 1)) return false;
+      for (let r2 = 0; r2 < 9; r2++) if (r2 !== r && !poleRemove(s, r2 * 9 + c, 1)) return false;
+    }
+  }
+  return true;
+}
+
+function propagate(s, units, anti, queen, dutch, pole) {
   for (;;) {
     const beforeSolved = s.solved;
     const before = s.cand.slice();
     if (anti && !antiProp(s)) return false;
     if (queen && !queenProp(s)) return false;
     if (dutch && !dutchProp(s)) return false;
+    if (pole && !poleProp(s)) return false;
     let changed = 0;
     for (const unit of units) {
       let once = 0;
@@ -312,7 +381,7 @@ function propagate(s, units, anti, queen, dutch) {
         }
       }
     }
-    if (anti || queen || dutch) {
+    if (anti || queen || dutch || pole) {
       if (s.solved === beforeSolved && equalCand(before, s.cand)) return true;
     } else if (!changed || s.solved === 81) {
       return true;
@@ -341,9 +410,9 @@ function chooseCell(s) {
   return best;
 }
 
-function countRec(s, units, anti, queen, dutch, limit) {
+function countRec(s, units, anti, queen, dutch, pole, limit) {
   const mark = s.mark();
-  if (!propagate(s, units, anti, queen, dutch)) {
+  if (!propagate(s, units, anti, queen, dutch, pole)) {
     s.undo(mark);
     return 0;
   }
@@ -359,7 +428,7 @@ function countRec(s, units, anti, queen, dutch, limit) {
     m &= m - 1;
     const branch = s.mark();
     if (assignCell(s, best, bit)) {
-      cnt += countRec(s, units, anti, queen, dutch, limit - cnt);
+      cnt += countRec(s, units, anti, queen, dutch, pole, limit - cnt);
       if (cnt >= limit) {
         s.undo(branch);
         s.undo(mark);
@@ -380,8 +449,8 @@ function initState(s, puzzle) {
   return true;
 }
 
-function findOne(s, units, anti, queen, dutch, out) {
-  if (!propagate(s, units, anti, queen, dutch)) return false;
+function findOne(s, units, anti, queen, dutch, pole, out) {
+  if (!propagate(s, units, anti, queen, dutch, pole)) return false;
   if (s.solved === 81) {
     out.set(s.val);
     return true;
@@ -392,7 +461,7 @@ function findOne(s, units, anti, queen, dutch, out) {
     const bit = m & -m;
     m &= m - 1;
     const branch = s.mark();
-    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, dutch, out)) {
+    if (assignCell(s, best, bit) && findOne(s, units, anti, queen, dutch, pole, out)) {
       s.undo(branch);
       return true;
     }
@@ -434,6 +503,24 @@ function diagonalOk(grid) {
       seen |= bit;
     }
     if (POP[seen] !== 9) return false;
+  }
+  return true;
+}
+
+function poleOk(grid) {
+  for (let r = 0; r < 9; r++) {
+    const want = grid[r * 9];
+    if (want < 1 || want > 9 || grid[r * 9 + (want - 1)] !== 1) return false;
+    for (let c = 0; c < 9; c++) {
+      if (grid[r * 9 + c] === 1 && c !== want - 1) return false;
+    }
+  }
+  for (let c = 0; c < 9; c++) {
+    const want = grid[c];
+    if (want < 1 || want > 9 || grid[(want - 1) * 9 + c] !== 1) return false;
+    for (let r = 0; r < 9; r++) {
+      if (grid[r * 9 + c] === 1 && r !== want - 1) return false;
+    }
   }
   return true;
 }
@@ -493,6 +580,7 @@ export function solutionFits(variant, puzzle, solution) {
   if (variant === "anti" && !antiOk(solution)) return false;
   if (variant === "queen" && !queenOk(solution)) return false;
   if (variant === "dutch" && !dutchOk(solution)) return false;
+  if (variant === "pole" && !poleOk(solution)) return false;
   for (let i = 0; i < 81; i++) {
     if (puzzle[i] && puzzle[i] !== solution[i]) return false;
   }
@@ -504,6 +592,7 @@ export function verifyVariant(variant, puzzle) {
   const anti = variant === "anti";
   const queen = variant === "queen";
   const dutch = variant === "dutch";
+  const pole = variant === "pole";
   const peers = diagonal ? DIAG_PEERS : ANTI_PEERS;
   const units = diagonal ? DIAG_UNITS : ANTI_UNITS;
   const state = new State(peers);
@@ -511,13 +600,13 @@ export function verifyVariant(variant, puzzle) {
   if (!initState(state, puzzle)) {
     return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
   }
-  const solutions = countRec(state, units, anti, queen, dutch, 2);
+  const solutions = countRec(state, units, anti, queen, dutch, pole, 2);
   let solution = null;
   if (solutions === 1) {
     solution = new Uint8Array(81);
     state.clear();
     initState(state, puzzle);
-    if (!findOne(state, units, anti, queen, dutch, solution) || !solutionFits(variant, puzzle, solution)) {
+    if (!findOne(state, units, anti, queen, dutch, pole, solution) || !solutionFits(variant, puzzle, solution)) {
       return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
     }
   }

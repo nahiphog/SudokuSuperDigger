@@ -10,7 +10,9 @@ const file =
       ? "search_queen.wasm"
       : variant === "dutch"
         ? "search_dutch.wasm"
-        : "search_anti.wasm";
+        : variant === "pole"
+          ? "search_pole.wasm"
+          : "search_anti.wasm";
 const bytes = fs.readFileSync(new URL(`../wasm/${file}`, import.meta.url));
 const t0 = Date.now();
 const chain = [];

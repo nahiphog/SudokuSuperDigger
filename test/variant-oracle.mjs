@@ -67,4 +67,33 @@ if (dutchEmpty.solutions < 2 || !dutchEmpty.complete) {
   throw new Error("empty Dutch flatmates board should have multiple solutions");
 }
 
+const poleSolutionText =
+  "148573296732869145659241738213496857467158329985732461576314982321985674894627513";
+const polePuzzleText =
+  "...5.........69......2...3.......8.7...1.8...9.5.......7...4......98.........7...";
+const poleSolution = stringToPuzzle(poleSolutionText);
+const polePuzzle = stringToPuzzle(polePuzzleText);
+if (!solutionFits("pole", polePuzzle, poleSolution)) {
+  throw new Error("example Pole Position solution does not fit the puzzle and rule");
+}
+const pole = verifyVariant("pole", polePuzzle);
+console.log("pole example", pole.clues, pole.solutions, pole.ok, pole.solution ? [...pole.solution].join("") : null);
+if (pole.clues !== 16) throw new Error("Pole Position sample should have 16 clues");
+if (!pole.ok || pole.solutions !== 1) throw new Error("Pole Position sample should be unique");
+if ([...pole.solution].join("") !== poleSolutionText) {
+  throw new Error("Pole Position sample solution does not match the expected grid");
+}
+
+const poleBroken = poleSolution.slice();
+poleBroken[0] = 2;
+if (solutionFits("pole", polePuzzle, poleBroken)) {
+  throw new Error("a grid that breaks the Pole Position rule must be rejected");
+}
+
+const poleEmpty = verifyVariant("pole", empty);
+console.log("pole empty solutions capped", poleEmpty.solutions, "complete", poleEmpty.complete);
+if (poleEmpty.solutions < 2 || !poleEmpty.complete) {
+  throw new Error("empty Pole Position board should have multiple solutions");
+}
+
 console.log("variant oracle passed");

@@ -84,6 +84,14 @@ const copy = {
     rules:
       "Normal sudoku rules apply. Every 5 in the grid has a 1 directly above it, a 9 directly below it, or both. A 5 in the top row must have a 9 directly below it, and a 5 in the bottom row must have a 1 directly above it.",
   },
+  pole: {
+    eyebrow: "Pole Position 9×9",
+    title: "Pole Position search",
+    lede:
+      "Search for a Pole Position Sudoku with as few givens as possible. The first number in each row or column shows where the 1 sits in that row or column. The search keeps going until you press Stop.",
+    rules:
+      "Normal sudoku rules apply. Also, the first number in each row or column (i.e., the leftmost or topmost cell) indicates the position of the number 1 within that row or column.",
+  },
 };
 
 function workerCount() {

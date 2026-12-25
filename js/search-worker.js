@@ -12,6 +12,7 @@ function wasmFile(variant) {
   if (variant === "anti") return "search_anti.wasm";
   if (variant === "queen") return "search_queen.wasm";
   if (variant === "dutch") return "search_dutch.wasm";
+  if (variant === "pole") return "search_pole.wasm";
   return "search17.wasm";
 }
 
