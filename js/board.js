@@ -104,6 +104,37 @@ export function renderGattaiSolutionGrid(gridEl, puzzle, solution) {
   }
 }
 
+export function renderSeedGrid(gridEl, puzzle, variant, selected) {
+  const slide = variant === "gattai";
+  const rect = variant === "gattai-rectangle";
+  const marked = markKind(variant);
+  gridEl.classList.toggle("gattai", slide || rect);
+  gridEl.classList.toggle("rectangle", rect);
+  gridEl.replaceChildren();
+  const length = slide ? 144 : rect ? 108 : 81;
+  for (let i = 0; i < length; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.dataset.index = String(i);
+    cell.setAttribute("role", "gridcell");
+    if (slide) decorateGattaiCell(cell, i);
+    else if (rect) decorateRectCell(cell, i);
+    else {
+      const mark = markClass(marked, i);
+      if (mark) cell.classList.add(mark);
+    }
+    const active = !slide || gattaiActive(i);
+    if (!active) {
+      cell.setAttribute("aria-disabled", "true");
+    } else if (puzzle[i]) {
+      cell.textContent = String(puzzle[i]);
+      cell.classList.add("given");
+    }
+    if (active && i === selected) cell.classList.add("selected");
+    gridEl.appendChild(cell);
+  }
+}
+
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
   gridEl.classList.remove("gattai", "rectangle");
   gridEl.replaceChildren();

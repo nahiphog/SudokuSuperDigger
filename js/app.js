@@ -11,6 +11,7 @@ import {
   renderPuzzleGrid,
   renderRectPuzzleGrid,
   renderRectSolutionGrid,
+  renderSeedGrid,
   renderSolutionGrid,
 } from "./board.js";
 import {
@@ -18,6 +19,7 @@ import {
   gattaiClueSplit,
   gattaiPuzzleToString,
   gattaiStringToPuzzle,
+  isGattaiActive,
   verifyGattai,
 } from "./gattai.js";
 import {
@@ -27,7 +29,7 @@ import {
   gattaiRectStringToPuzzle,
   verifyGattaiRect,
 } from "./gattai-rect.js";
-import { analyzeStartingGrid, startingGridLength } from "./seed.js";
+import { analyzeStartingGrid, normalizeStartingGrid, startingGridLength } from "./seed.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -52,6 +54,7 @@ const panel = {
   rules: document.getElementById("rules"),
   title: document.getElementById("search-title"),
   seedInput: document.getElementById("start-grid"),
+  seedGrid: document.getElementById("seed-grid"),
   seedClear: document.getElementById("clear-seed-button"),
   seedError: document.getElementById("seed-error"),
   seedNote: document.getElementById("seed-note"),
@@ -65,6 +68,9 @@ const lede = document.getElementById("lede");
 const eyebrow = document.getElementById("eyebrow");
 
 let variant = "classic";
+let seedCells = new Uint8Array(81);
+let seedSelected = 0;
+let seedSyncing = false;
 let searching = false;
 let settled = true;
 let best = 81;
@@ -403,6 +409,8 @@ function setSearching(on) {
   panel.progress.hidden = !on;
   panel.seedInput.disabled = on;
   panel.seedClear.disabled = on;
+  panel.seedGrid.setAttribute("aria-disabled", on ? "true" : "false");
+  panel.seedGrid.tabIndex = on ? -1 : 0;
   for (const button of chooser.querySelectorAll("button")) button.disabled = on;
   if (on) panel.status.textContent = "";
 }
@@ -410,6 +418,119 @@ function setSearching(on) {
 function updateSeedPlaceholder() {
   const length = startingGridLength(variant);
   panel.seedInput.placeholder = `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
+}
+
+function seedIsActive(index) {
+  return !isSlide() || isGattaiActive(index);
+}
+
+function seedColumns() {
+  return isSlide() ? 12 : 9;
+}
+
+function seedHasDigits() {
+  for (let i = 0; i < seedCells.length; i++) if (seedCells[i]) return true;
+  return false;
+}
+
+function seedString() {
+  let text = "";
+  for (let i = 0; i < seedCells.length; i++) text += seedCells[i] ? String(seedCells[i]) : ".";
+  return text;
+}
+
+function renderSeed() {
+  if (seedSelected < 0 || seedSelected >= seedCells.length || !seedIsActive(seedSelected)) {
+    seedSelected = 0;
+    while (seedSelected < seedCells.length && !seedIsActive(seedSelected)) seedSelected++;
+  }
+  renderSeedGrid(panel.seedGrid, seedCells, variant, seedSelected);
+}
+
+function writeSeedText() {
+  seedSyncing = true;
+  panel.seedInput.value = seedHasDigits() ? seedString() : "";
+  seedSyncing = false;
+}
+
+function clearSeed() {
+  seedCells = new Uint8Array(boardLength());
+  seedSelected = 0;
+  panel.seedError.textContent = "";
+  panel.seedNote.textContent = "";
+  writeSeedText();
+  renderSeed();
+}
+
+function resetSeedBoard() {
+  const length = boardLength();
+  if (seedCells.length !== length) {
+    seedCells = new Uint8Array(length);
+    seedSelected = 0;
+    writeSeedText();
+  }
+  renderSeed();
+}
+
+function applySeedText(raw) {
+  const text = normalizeStartingGrid(raw);
+  if (!text) {
+    seedCells = new Uint8Array(boardLength());
+    renderSeed();
+    return;
+  }
+  if (text.length !== boardLength()) return;
+  for (const ch of text) {
+    if (ch !== "." && ch !== "0" && (ch < "1" || ch > "9")) return;
+  }
+  const next = new Uint8Array(boardLength());
+  for (let i = 0; i < text.length; i++) {
+    if (!seedIsActive(i)) continue;
+    const ch = text[i];
+    if (ch >= "1" && ch <= "9") next[i] = ch.charCodeAt(0) - 48;
+  }
+  seedCells = next;
+  renderSeed();
+}
+
+function moveSeed(deltaRow, deltaCol) {
+  const cols = seedColumns();
+  const rows = seedCells.length / cols;
+  let row = (seedSelected / cols) | 0;
+  let col = seedSelected % cols;
+  for (let step = 0; step < rows + cols; step++) {
+    row += deltaRow;
+    col += deltaCol;
+    if (row < 0 || col < 0 || row >= rows || col >= cols) return;
+    const index = row * cols + col;
+    if (seedIsActive(index)) {
+      seedSelected = index;
+      renderSeed();
+      return;
+    }
+  }
+}
+
+function stepSeed(direction) {
+  let index = seedSelected + direction;
+  while (index >= 0 && index < seedCells.length) {
+    if (seedIsActive(index)) {
+      seedSelected = index;
+      renderSeed();
+      return true;
+    }
+    index += direction;
+  }
+  return false;
+}
+
+function editSeedCell(digit) {
+  if (searching || !seedIsActive(seedSelected)) return;
+  seedCells[seedSelected] = digit;
+  panel.seedError.textContent = "";
+  panel.seedNote.textContent = "";
+  writeSeedText();
+  renderSeed();
 }
 
 function stopWorkers() {
@@ -745,6 +866,7 @@ function showVariant(next) {
   updateSeedPlaceholder();
   panel.seedError.textContent = "";
   panel.seedNote.textContent = "";
+  resetSeedBoard();
   for (const button of chooser.querySelectorAll("button")) {
     const on = button.dataset.variant === variant;
     button.setAttribute("aria-pressed", on ? "true" : "false");
@@ -755,15 +877,59 @@ function showVariant(next) {
 panel.start.addEventListener("click", startSearch);
 panel.seedClear.addEventListener("click", () => {
   if (searching) return;
-  panel.seedInput.value = "";
-  panel.seedError.textContent = "";
-  panel.seedNote.textContent = "";
-  panel.seedInput.focus();
+  clearSeed();
+  panel.seedGrid.focus();
+});
+panel.seedInput.addEventListener("input", () => {
+  if (seedSyncing || searching) return;
+  applySeedText(panel.seedInput.value);
+});
+panel.seedGrid.addEventListener("click", (event) => {
+  if (searching) return;
+  const cell = event.target.closest(".cell");
+  if (!cell || !panel.seedGrid.contains(cell)) return;
+  const index = Number(cell.dataset.index);
+  if (!seedIsActive(index)) return;
+  seedSelected = index;
+  renderSeed();
+  panel.seedGrid.focus();
+});
+panel.seedGrid.addEventListener("keydown", (event) => {
+  if (searching) return;
+  if (event.key >= "1" && event.key <= "9") {
+    event.preventDefault();
+    editSeedCell(event.key.charCodeAt(0) - 48);
+    return;
+  }
+  if (event.key === "Backspace" || event.key === "Delete" || event.key === "0" || event.key === ".") {
+    event.preventDefault();
+    editSeedCell(0);
+    return;
+  }
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    moveSeed(0, -1);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    moveSeed(0, 1);
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    moveSeed(-1, 0);
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    moveSeed(1, 0);
+  } else if (event.key === "Tab") {
+    if (stepSeed(event.shiftKey ? -1 : 1)) event.preventDefault();
+  }
 });
 panel.stop.addEventListener("click", () => {
   if (!searching || settled || pendingStop) return;
   stopWorkers();
   pendingStop = "Search stopped.";
+  panel.seedInput.disabled = false;
+  panel.seedClear.disabled = false;
+  panel.seedGrid.setAttribute("aria-disabled", "false");
+  panel.seedGrid.tabIndex = 0;
   panel.status.textContent = "Search stopped. Finishing difficulty ratings…";
   maybeFinishStop();
 });
