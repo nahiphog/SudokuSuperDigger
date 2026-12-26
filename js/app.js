@@ -17,6 +17,8 @@ import {
   renderEitherOrSolutionGrid,
   renderExtendedPuzzleGrid,
   renderExtendedSolutionGrid,
+  renderDisjointPuzzleGrid,
+  renderDisjointSolutionGrid,
   renderSeedGrid,
   renderSolutionGrid,
 } from "./board.js";
@@ -56,6 +58,13 @@ import {
   isExtendedBlack,
   verifyExtended,
 } from "./extended.js";
+import {
+  disjointGridsClueCount,
+  disjointGridsClueSplit,
+  disjointGridsPuzzleToString,
+  disjointGridsStringToPuzzle,
+  verifyDisjointGrids,
+} from "./disjoint-grids.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -68,6 +77,12 @@ const panel = {
   result: document.getElementById("result"),
   puzzleGrid: document.getElementById("puzzle-grid"),
   solutionGrid: document.getElementById("solution-grid"),
+  puzzleGridB: document.getElementById("puzzle-grid-b"),
+  solutionGridB: document.getElementById("solution-grid-b"),
+  puzzleACaption: document.getElementById("puzzle-a-caption"),
+  puzzleBCaption: document.getElementById("puzzle-b-caption"),
+  solutionACaption: document.getElementById("solution-a-caption"),
+  solutionBCaption: document.getElementById("solution-b-caption"),
   clueCount: document.getElementById("clue-count"),
   difficulty: document.getElementById("difficulty"),
   puzzleCaption: document.getElementById("puzzle-caption"),
@@ -314,6 +329,14 @@ const copy = {
     rules:
       "Extended Sudoku Version 2: 12 rows, 12 columns, and 12 active 3×3 boxes each contain the digits 1 to 9 once. The four black 3×3 boxes sit at rows 1–3 columns 10–12, rows 4–6 columns 4–6, rows 7–9 columns 7–9, and rows 10–12 columns 1–3.",
   },
+  "disjoint-grids": {
+    eyebrow: "Overlapping",
+    title: "Disjoint Grids search",
+    lede:
+      "Search for a Disjoint Grids Sudoku with as few givens as possible across both grids. Grid A and Grid B are each classic 9×9 Sudoku, and matching cells cannot hold the same digit. The search keeps going until you press Stop.",
+    rules:
+      "Two 9×9 classic Sudoku grids, Grid A and Grid B. Each row, column, and 3×3 box contains the digits 1 to 9 once. For every position (r, c), A[r,c] is different from B[r,c]. The clue count is the total of both grids.",
+  },
   "either-or": {
     eyebrow: "Miscellaneous",
     title: "Either Or search",
@@ -344,8 +367,13 @@ function isExtended() {
   return variant === "extended";
 }
 
+function isDisjointGrids() {
+  return variant === "disjoint-grids";
+}
+
 function clueCap() {
   if (isClassic16()) return 256;
+  if (isDisjointGrids()) return 162;
   if (isEitherOr()) return 144;
   if (isExtended()) return 108;
   if (isSlide()) return 126;
@@ -355,6 +383,7 @@ function clueCap() {
 
 function boardLength() {
   if (isClassic16()) return 256;
+  if (isDisjointGrids()) return 162;
   if (isSlide() || isEitherOr() || isExtended()) return 144;
   if (isRect()) return 108;
   return 81;
@@ -369,6 +398,7 @@ function parseBoard(text) {
   if (isClassic16()) return classic16StringToPuzzle(text);
   if (isEitherOr()) return eitherOrStringToPuzzle(text);
   if (isExtended()) return extendedStringToPuzzle(text);
+  if (isDisjointGrids()) return disjointGridsStringToPuzzle(text);
   if (isSlide()) return gattaiStringToPuzzle(text);
   if (isRect()) return gattaiRectStringToPuzzle(text);
   return stringToPuzzle(text);
@@ -378,6 +408,7 @@ function boardString(puzzle) {
   if (isClassic16()) return classic16PuzzleToString(puzzle);
   if (isEitherOr()) return eitherOrPuzzleToString(puzzle);
   if (isExtended()) return extendedPuzzleToString(puzzle);
+  if (isDisjointGrids()) return disjointGridsPuzzleToString(puzzle);
   if (isSlide()) return gattaiPuzzleToString(puzzle);
   if (isRect()) return gattaiRectPuzzleToString(puzzle);
   return puzzleToString(puzzle);
@@ -392,6 +423,7 @@ function countBoardClues(puzzle) {
   if (isClassic16()) return classic16ClueCount(puzzle);
   if (isEitherOr()) return eitherOrClueCount(puzzle);
   if (isExtended()) return extendedClueCount(puzzle);
+  if (isDisjointGrids()) return disjointGridsClueCount(puzzle);
   if (isSlide()) return gattaiClueCount(puzzle);
   if (isRect()) return gattaiRectClueCount(puzzle);
   return clueCount(puzzle);
@@ -426,6 +458,7 @@ function verifyPuzzle(puzzle) {
   if (isClassic16()) return verifyClassic16(puzzle);
   if (isEitherOr()) return verifyEitherOr(puzzle);
   if (isExtended()) return verifyExtended(puzzle);
+  if (isDisjointGrids()) return verifyDisjointGrids(puzzle);
   if (isSlide()) return verifyGattai(puzzle);
   if (isRect()) return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -488,6 +521,15 @@ function showBoard(puzzleStr, check, rating) {
     panel.clueCount.textContent = `${check.clues} clues`;
     panel.puzzleCaption.textContent = "Extended puzzle";
     panel.solutionCaption.textContent = "Extended solution";
+  } else if (isDisjointGrids()) {
+    renderDisjointPuzzleGrid(panel.puzzleGrid, puzzle, 0);
+    renderDisjointPuzzleGrid(panel.puzzleGridB, puzzle, 81);
+    renderDisjointSolutionGrid(panel.solutionGrid, puzzle, check.solution, 0);
+    renderDisjointSolutionGrid(panel.solutionGridB, puzzle, check.solution, 81);
+    const split = disjointGridsClueSplit(puzzle);
+    panel.clueCount.textContent = `${check.clues} clues · Total (${split.a} + ${split.b})`;
+    panel.puzzleCaption.textContent = "Puzzle Grid A & Puzzle Grid B";
+    panel.solutionCaption.textContent = "Solution Grid A & Solution Grid B";
   } else if (isRect()) {
     renderRectPuzzleGrid(panel.puzzleGrid, puzzle);
     renderRectSolutionGrid(panel.solutionGrid, puzzle, check.solution);
@@ -529,7 +571,9 @@ function updateSeedPlaceholder() {
     ? "Paste 256 tokens for Classic 16×16. Use 1–16 for givens and . or 0 for empty cells."
     : isEitherOr()
       ? "Paste 144 characters for Either Or. Use 1–9 for border clues and 0 for empty borders."
-      : `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
+      : isDisjointGrids()
+        ? "Paste 162 characters: Grid A, then Grid B. Use 1–9 for givens and . or 0 for empty cells."
+        : `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
   if (panel.seedHint) {
     panel.seedHint.textContent = isClassic16()
       ? "Click a cell and type 1–9, or type 0–6 right after 1 to enter 10–16. Backspace, Delete, or . clears a cell."
@@ -537,7 +581,9 @@ function updateSeedPlaceholder() {
         ? "Click a border and type 1–9, or paste a 144-character string. Backspace, Delete, 0, or . clears a border."
         : isExtended()
           ? "Click an active cell and type 1–9, or paste a string. Black boxes cannot be edited. Backspace, Delete, 0, or . clears a cell."
-          : "Click a cell and type 1–9, or paste a string. Backspace, Delete, 0, or . clears a cell.";
+          : isDisjointGrids()
+            ? "Click a cell on Grid A or Grid B and type 1–9, or paste a 162-character string. Backspace, Delete, 0, or . clears a cell."
+            : "Click a cell and type 1–9, or paste a string. Backspace, Delete, 0, or . clears a cell.";
   }
 }
 
@@ -562,6 +608,7 @@ function seedString() {
   if (isClassic16()) return classic16PuzzleToString(seedCells);
   if (isEitherOr()) return eitherOrPuzzleToString(seedCells);
   if (isExtended()) return extendedPuzzleToString(seedCells);
+  if (isDisjointGrids()) return disjointGridsPuzzleToString(seedCells);
   let text = "";
   for (let i = 0; i < seedCells.length; i++) text += seedCells[i] ? String(seedCells[i]) : ".";
   return text;
@@ -1042,21 +1089,26 @@ function showVariant(next) {
   const wide = isClassic16();
   const eitherOr = isEitherOr();
   const extended = isExtended();
+  const disjoint = isDisjointGrids();
   const wideText = slide || eitherOr || extended;
   panel.stringLabel.textContent = wide
     ? "256-token grid"
-    : wideText
-      ? "144-character string"
-      : rect
-        ? "108-character string"
-        : "81-character string";
+    : disjoint
+      ? "162-character string"
+      : wideText
+        ? "144-character string"
+        : rect
+          ? "108-character string"
+          : "81-character string";
   panel.copyText.textContent = wide
     ? "Copy 256-token grid"
-    : wideText
-      ? "Copy 144-char string"
-      : rect
-        ? "Copy 108-char string"
-        : "Copy 81-char string";
+    : disjoint
+      ? "Copy 162-char string"
+      : wideText
+        ? "Copy 144-char string"
+        : rect
+          ? "Copy 108-char string"
+          : "Copy 81-char string";
   panel.copyText.dataset.label = panel.copyText.textContent;
   panel.puzzleCaption.textContent = wide
     ? "Classic 16×16 puzzle"
@@ -1064,22 +1116,32 @@ function showVariant(next) {
       ? "Either Or puzzle"
       : extended
         ? "Extended puzzle"
-        : slide
-          ? "Gattai slide puzzle"
-          : rect
-            ? "Gattai rectangle puzzle"
-            : "Puzzle";
+        : disjoint
+          ? "Puzzle Grid A & Puzzle Grid B"
+          : slide
+            ? "Gattai slide puzzle"
+            : rect
+              ? "Gattai rectangle puzzle"
+              : "Puzzle";
   panel.solutionCaption.textContent = wide
     ? "Classic 16×16 solution"
     : eitherOr
       ? "Either Or solution"
       : extended
         ? "Extended solution"
-        : slide
-          ? "Gattai slide solution"
-          : rect
-            ? "Gattai rectangle solution"
-            : "Solution";
+        : disjoint
+          ? "Solution Grid A & Solution Grid B"
+          : slide
+            ? "Gattai slide solution"
+            : rect
+              ? "Gattai rectangle solution"
+              : "Solution";
+  panel.puzzleGridB.hidden = !disjoint;
+  panel.solutionGridB.hidden = !disjoint;
+  panel.puzzleACaption.hidden = !disjoint;
+  panel.puzzleBCaption.hidden = !disjoint;
+  panel.solutionACaption.hidden = !disjoint;
+  panel.solutionBCaption.hidden = !disjoint;
   panel.puzzleGrid.classList.toggle("gattai", slide || rect);
   panel.solutionGrid.classList.toggle("gattai", slide || rect);
   panel.puzzleGrid.classList.toggle("rectangle", rect);
@@ -1187,7 +1249,7 @@ panel.copyImage.addEventListener("click", async () => {
   try {
     const result = await copyGridImage(
       panel.puzzle,
-      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() ? panel.solution : null,
+      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() || isDisjointGrids() ? panel.solution : null,
       markDiagonals(),
       isClassic16()
         ? "classic-16.png"
@@ -1195,22 +1257,26 @@ panel.copyImage.addEventListener("click", async () => {
           ? "either-or.png"
           : isExtended()
             ? "extended.png"
-            : isSlide()
-              ? "gattai-slide.png"
-              : isRect()
-                ? "gattai-rectangle.png"
-                : `${variant}-puzzle.png`,
+            : isDisjointGrids()
+              ? "disjoint-grids.png"
+              : isSlide()
+                ? "gattai-slide.png"
+                : isRect()
+                  ? "gattai-rectangle.png"
+                  : `${variant}-puzzle.png`,
       isClassic16()
         ? "classic16"
         : isEitherOr()
           ? "either-or"
           : isExtended()
             ? "extended"
-            : isSlide()
-              ? "slide"
-              : isRect()
-                ? "rectangle"
-                : ""
+            : isDisjointGrids()
+              ? "disjoint-grids"
+              : isSlide()
+                ? "slide"
+                : isRect()
+                  ? "rectangle"
+                  : ""
     );
     if (result.copied) flashButton(panel.copyImage, "Copied");
     else {

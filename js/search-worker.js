@@ -22,6 +22,11 @@ import {
   extendedPuzzleToString,
   verifyExtended,
 } from "./extended.js";
+import {
+  disjointGridsClueCount,
+  disjointGridsPuzzleToString,
+  verifyDisjointGrids,
+} from "./disjoint-grids.js";
 
 let stop = false;
 
@@ -33,6 +38,7 @@ function wasmFile(variant) {
   if (variant === "classic-16") return "search_classic16.wasm";
   if (variant === "either-or") return "search_either_or.wasm";
   if (variant === "extended") return "search_extended.wasm";
+  if (variant === "disjoint-grids") return "search_disjoint_grids.wasm";
   if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "gattai-rectangle") return "search_gattai_rect.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
@@ -63,6 +69,7 @@ function checkPuzzle(variant, puzzle) {
   if (variant === "classic-16") return verifyClassic16(puzzle);
   if (variant === "either-or") return verifyEitherOr(puzzle);
   if (variant === "extended") return verifyExtended(puzzle);
+  if (variant === "disjoint-grids") return verifyDisjointGrids(puzzle);
   if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "gattai-rectangle") return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -135,8 +142,9 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   const classic16 = variant === "classic-16";
   const eitherOr = variant === "either-or";
   const extended = variant === "extended";
-  const length = classic16 ? 256 : gattai || eitherOr || extended ? 144 : rectangle ? 108 : 81;
-  let best = classic16 ? 256 : eitherOr ? 144 : extended ? 108 : gattai ? 126 : rectangle ? 108 : 81;
+  const disjoint = variant === "disjoint-grids";
+  const length = classic16 ? 256 : disjoint ? 162 : gattai || eitherOr || extended ? 144 : rectangle ? 108 : 81;
+  let best = classic16 ? 256 : disjoint ? 162 : eitherOr ? 144 : extended ? 108 : gattai ? 126 : rectangle ? 108 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
@@ -147,7 +155,9 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
         ? eitherOrPuzzleToString(puzzle)
         : extended
           ? extendedPuzzleToString(puzzle)
-          : gattai
+          : disjoint
+            ? disjointGridsPuzzleToString(puzzle)
+            : gattai
             ? gattaiPuzzleToString(puzzle)
             : rectangle
               ? gattaiRectPuzzleToString(puzzle)
@@ -166,7 +176,9 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
         ? eitherOrClueCount(puzzle)
         : extended
           ? extendedClueCount(puzzle)
-          : gattai
+          : disjoint
+            ? disjointGridsClueCount(puzzle)
+            : gattai
             ? gattaiClueCount(puzzle)
             : rectangle
               ? gattaiRectClueCount(puzzle)
@@ -184,7 +196,9 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
           ? eitherOrSolutionToString(check.solution)
           : extended
             ? extendedPuzzleToString(check.solution)
-            : gattai
+            : disjoint
+              ? disjointGridsPuzzleToString(check.solution)
+              : gattai
               ? gattaiPuzzleToString(check.solution)
               : rectangle
                 ? gattaiRectPuzzleToString(check.solution)

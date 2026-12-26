@@ -27,6 +27,7 @@ export const RATING_MODE = {
   "classic-16": "classic-16",
   "either-or": "either-or",
   extended: "extended",
+  "disjoint-grids": "disjoint-grids",
 };
 
 export function ratingMode(variant) {

@@ -35,7 +35,7 @@ const expectedInternal = {
 
 for (const [variant, mode] of Object.entries(RATING_MODE)) {
   if (ratingMode(variant) !== mode) throw new Error("ratingMode mismatch for " + variant);
-  if (variant === "gattai" || variant === "gattai-rectangle" || variant === "classic-16" || variant === "either-or" || variant === "extended") {
+  if (variant === "gattai" || variant === "gattai-rectangle" || variant === "classic-16" || variant === "either-or" || variant === "extended" || variant === "disjoint-grids") {
     console.log("map", variant, mode, "-> walkthrough");
     continue;
   }

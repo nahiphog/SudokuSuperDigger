@@ -263,19 +263,76 @@ export function renderExtendedSolutionGrid(gridEl, puzzle, solution) {
   }
 }
 
+function fillNineGrid(gridEl, values, offset, puzzle, solutionMode) {
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
+  gridEl.replaceChildren();
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    const index = offset + i;
+    if (solutionMode) {
+      cell.textContent = String(values[index]);
+      cell.classList.add(puzzle[index] ? "given" : "filled");
+    } else if (values[index]) {
+      cell.textContent = String(values[index]);
+      cell.classList.add("given");
+    }
+    gridEl.appendChild(cell);
+  }
+}
+
+export function renderDisjointPuzzleGrid(gridEl, puzzle, offset) {
+  fillNineGrid(gridEl, puzzle, offset, puzzle, false);
+}
+
+export function renderDisjointSolutionGrid(gridEl, puzzle, solution, offset) {
+  fillNineGrid(gridEl, solution, offset, puzzle, true);
+}
+
 export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   const slide = variant === "gattai";
   const rect = variant === "gattai-rectangle";
   const wide = variant === "classic-16";
   const eitherOr = variant === "either-or";
   const extended = variant === "extended";
+  const disjoint = variant === "disjoint-grids";
   const marked = markKind(variant);
   gridEl.classList.toggle("gattai", slide || rect);
   gridEl.classList.toggle("rectangle", rect);
   gridEl.classList.toggle("classic16", wide);
   gridEl.classList.toggle("either-or", eitherOr);
   gridEl.classList.toggle("extended", extended);
+  gridEl.classList.toggle("seed-pair", disjoint);
+  gridEl.classList.toggle("grid", !disjoint);
   gridEl.replaceChildren();
+  if (disjoint) {
+    for (const [label, offset] of [["Starting Grid A", 0], ["Starting Grid B", 81]]) {
+      const wrap = document.createElement("div");
+      wrap.className = "seed-pair-board";
+      const caption = document.createElement("p");
+      caption.className = "pair-caption";
+      caption.textContent = label;
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      for (let i = 0; i < 81; i++) {
+        const cell = document.createElement("div");
+        cell.className = "cell";
+        const index = offset + i;
+        cell.dataset.index = String(index);
+        cell.setAttribute("role", "gridcell");
+        if (puzzle[index]) {
+          cell.textContent = String(puzzle[index]);
+          cell.classList.add("given");
+        }
+        if (index === selected) cell.classList.add("selected");
+        grid.appendChild(cell);
+      }
+      wrap.append(caption, grid);
+      gridEl.appendChild(wrap);
+    }
+    return;
+  }
   if (eitherOr) {
     for (let i = 0; i < 81; i++) {
       const cell = document.createElement("div");
@@ -832,6 +889,39 @@ export function extendedPngBlob(puzzle, solution) {
   });
 }
 
+export function disjointGridsPngBlob(puzzle, solution) {
+  const size = 360;
+  const pad = 24;
+  const gap = 28;
+  const header = 32;
+  const rowGap = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header * 2 + size * 2 + rowGap;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const left = pad;
+  const right = pad + size + gap;
+  const top = pad + header;
+  const bottom = pad + header + size + rowGap + header;
+  drawCaption(ctx, "Puzzle Grid A", left, pad + 12, size);
+  drawCaption(ctx, "Solution Grid A", right, pad + 12, size);
+  drawCaption(ctx, "Puzzle Grid B", left, pad + header + size + rowGap + 12, size);
+  drawCaption(ctx, "Solution Grid B", right, pad + header + size + rowGap + 12, size);
+  const slice = (grid, offset) => grid.subarray(offset, offset + 81);
+  drawGrid(ctx, slice(puzzle, 0), null, "", left, top, size);
+  drawGrid(ctx, slice(puzzle, 0), slice(solution, 0), "", right, top, size);
+  drawGrid(ctx, slice(puzzle, 81), null, "", left, bottom, size);
+  drawGrid(ctx, slice(puzzle, 81), slice(solution, 81), "", right, bottom, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
 export async function copyGridImage(puzzle, solution, marked, filename, kind) {
   const blobPromise =
     kind === "classic16"
@@ -840,11 +930,13 @@ export async function copyGridImage(puzzle, solution, marked, filename, kind) {
         ? eitherOrPngBlob(puzzle, solution)
         : kind === "extended"
           ? extendedPngBlob(puzzle, solution)
-          : kind === "rectangle"
-            ? rectPngBlob(puzzle, solution)
-            : kind === "slide" || kind === true
-              ? gattaiPngBlob(puzzle, solution, "Gattai slide")
-              : gridPngBlob(puzzle, solution, marked);
+          : kind === "disjoint-grids"
+            ? disjointGridsPngBlob(puzzle, solution)
+            : kind === "rectangle"
+              ? rectPngBlob(puzzle, solution)
+              : kind === "slide" || kind === true
+                ? gattaiPngBlob(puzzle, solution, "Gattai slide")
+                : gridPngBlob(puzzle, solution, marked);
   const canWriteImage =
     typeof ClipboardItem === "function" &&
     navigator.clipboard &&

@@ -31,11 +31,18 @@ import {
   solveExtended,
   verifyExtended,
 } from "./extended.js";
+import {
+  disjointGridsSolutionFits,
+  disjointGridsStringToPuzzle,
+  solveDisjointGrids,
+  verifyDisjointGrids,
+} from "./disjoint-grids.js";
 
 export function startingGridLength(variant) {
   if (variant === "classic-16") return 256;
   if (variant === "gattai" || variant === "either-or" || variant === "extended") return 144;
   if (variant === "gattai-rectangle") return 108;
+  if (variant === "disjoint-grids") return 162;
   return 81;
 }
 
@@ -64,6 +71,7 @@ function parseGrid(variant, text) {
     if (variant === "gattai-rectangle") return gattaiRectStringToPuzzle(text);
     if (variant === "either-or") return eitherOrStringToPuzzle(text);
     if (variant === "extended") return extendedStringToPuzzle(text);
+    if (variant === "disjoint-grids") return disjointGridsStringToPuzzle(text);
     return stringToPuzzle(text);
   } catch (err) {
     fail(err && err.message ? err.message : "Starting grid could not be read.");
@@ -85,6 +93,10 @@ function isComplete(variant, puzzle) {
     return true;
   }
   if (variant === "either-or") return false;
+  if (variant === "disjoint-grids") {
+    for (let i = 0; i < 162; i++) if (!puzzle[i]) return false;
+    return true;
+  }
   for (let i = 0; i < puzzle.length; i++) if (!puzzle[i]) return false;
   return true;
 }
@@ -100,6 +112,7 @@ function completedFits(variant, grid) {
   if (variant === "gattai-rectangle") return gattaiRectSolutionFits(blank, grid);
   if (variant === "classic-16") return classic16SolutionFits(blank, grid);
   if (variant === "extended") return extendedSolutionFits(blank, grid);
+  if (variant === "disjoint-grids") return disjointGridsSolutionFits(blank, grid);
   return solutionFits(variant, blank, grid);
 }
 
@@ -141,6 +154,12 @@ function countAndSolve(variant, puzzle) {
     if (checked.solutions === 0) return { solutions: 0, solution: null };
     if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
     return { solutions: checked.solutions, solution: solveExtended(puzzle) };
+  }
+  if (variant === "disjoint-grids") {
+    const checked = verifyDisjointGrids(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveDisjointGrids(puzzle) };
   }
   const checked = verifyVariant(variant, puzzle);
   if (checked.solutions === 0) return { solutions: 0, solution: null };
