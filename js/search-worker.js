@@ -27,6 +27,16 @@ import {
   disjointGridsPuzzleToString,
   verifyDisjointGrids,
 } from "./disjoint-grids.js";
+import {
+  intersectionClueCount,
+  intersectionMode,
+  intersectionModeIndex,
+  intersectionPuzzleToString,
+  intersectionSolutionToString,
+  intersectionStringToPuzzle,
+  isIntersectionVariant,
+  verifyIntersection,
+} from "./intersection.js";
 
 let stop = false;
 
@@ -39,6 +49,7 @@ function wasmFile(variant) {
   if (variant === "either-or") return "search_either_or.wasm";
   if (variant === "extended") return "search_extended.wasm";
   if (variant === "disjoint-grids") return "search_disjoint_grids.wasm";
+  if (isIntersectionVariant(variant)) return "search_intersection.wasm";
   if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "gattai-rectangle") return "search_gattai_rect.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
@@ -70,6 +81,7 @@ function checkPuzzle(variant, puzzle) {
   if (variant === "either-or") return verifyEitherOr(puzzle);
   if (variant === "extended") return verifyExtended(puzzle);
   if (variant === "disjoint-grids") return verifyDisjointGrids(puzzle);
+  if (isIntersectionVariant(variant)) return verifyIntersection(puzzle, intersectionMode(variant));
   if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "gattai-rectangle") return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -127,7 +139,12 @@ function writeSeed(instance, seedSolution, seedPuzzle) {
   const memory = new Uint8Array(instance.exports.memory.buffer);
   memory.set(seedSolution, instance.exports.seed_solution_ptr());
   if (seedPuzzle) {
-    memory.set(seedPuzzle, instance.exports.seed_puzzle_ptr());
+    if (instance.exports.set_clue_mode) {
+      const wide = new Uint16Array(instance.exports.memory.buffer);
+      wide.set(seedPuzzle, instance.exports.seed_puzzle_ptr() / 2);
+    } else {
+      memory.set(seedPuzzle, instance.exports.seed_puzzle_ptr());
+    }
     instance.exports.set_seed_mode(2);
   } else {
     instance.exports.set_seed_mode(1);
@@ -143,13 +160,19 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   const eitherOr = variant === "either-or";
   const extended = variant === "extended";
   const disjoint = variant === "disjoint-grids";
+  const intersection = isIntersectionVariant(variant);
   const length = classic16 ? 256 : disjoint ? 162 : gattai || eitherOr || extended ? 144 : rectangle ? 108 : 81;
   let best = classic16 ? 256 : disjoint ? 162 : eitherOr ? 144 : extended ? 108 : gattai ? 126 : rectangle ? 108 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
-    const puzzle = readGrid(inst, inst.exports.puzzle_ptr(), length);
-    const text = classic16
+    const puzzle = intersection
+      ? Array.from(new Uint16Array(inst.exports.memory.buffer, inst.exports.puzzle_ptr(), 81))
+      : readGrid(inst, inst.exports.puzzle_ptr(), length);
+    const parsed = intersection ? intersectionStringToPuzzle(intersectionPuzzleToString(puzzle), intersectionMode(variant)) : puzzle;
+    const text = intersection
+      ? intersectionPuzzleToString(puzzle)
+      : classic16
       ? classic16PuzzleToString(puzzle)
       : eitherOr
         ? eitherOrPuzzleToString(puzzle)
@@ -166,11 +189,13 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
     if (text === lastText) return;
     let check;
     try {
-      check = checkPuzzle(variant, puzzle);
+      check = checkPuzzle(variant, intersection ? parsed : puzzle);
     } catch {
       return;
     }
-    const counted = classic16
+    const counted = intersection
+      ? intersectionClueCount(parsed)
+      : classic16
       ? classic16ClueCount(puzzle)
       : eitherOr
         ? eitherOrClueCount(puzzle)
@@ -190,7 +215,9 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
       type: "puzzle",
       clues,
       puzzle: text,
-      solution: classic16
+      solution: intersection
+        ? intersectionSolutionToString(check.solution)
+        : classic16
         ? classic16PuzzleToString(check.solution)
         : eitherOr
           ? eitherOrSolutionToString(check.solution)
@@ -206,6 +233,7 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
     });
   });
 
+  if (intersection && instance.exports.set_clue_mode) instance.exports.set_clue_mode(intersectionModeIndex(variant));
   writeSeed(instance, seedSolution, seedPuzzle);
 
   const value = BigInt(seed);

@@ -28,6 +28,9 @@ export const RATING_MODE = {
   "either-or": "either-or",
   extended: "extended",
   "disjoint-grids": "disjoint-grids",
+  intersection_sum: "intersection_sum",
+  intersection_product: "intersection_product",
+  intersection_pencilmark: "intersection_pencilmark",
 };
 
 export function ratingMode(variant) {

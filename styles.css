@@ -662,6 +662,27 @@ footer,
   font-weight: 500;
 }
 
+.grid.intersection .cell {
+  position: relative;
+}
+
+.intersection-clue {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  color: #1d1914;
+  font-size: clamp(0.48rem, 1.5vw, 0.68rem);
+  font-weight: 700;
+  line-height: 1;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+}
+
+.grid.intersection .cell.filled,
+.grid.intersection .cell.solution-digit {
+  color: var(--solved);
+  font-weight: 500;
+}
+
 .string-label {
   margin: 0 0 6px;
   color: var(--muted);

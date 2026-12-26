@@ -19,6 +19,8 @@ import {
   renderExtendedSolutionGrid,
   renderDisjointPuzzleGrid,
   renderDisjointSolutionGrid,
+  renderIntersectionPuzzleGrid,
+  renderIntersectionSolutionGrid,
   renderSeedGrid,
   renderSolutionGrid,
 } from "./board.js";
@@ -65,6 +67,15 @@ import {
   disjointGridsStringToPuzzle,
   verifyDisjointGrids,
 } from "./disjoint-grids.js";
+import {
+  intersectionClueCount,
+  intersectionMode,
+  intersectionPuzzleToString,
+  intersectionSolutionToString,
+  intersectionStringToPuzzle,
+  isIntersectionVariant,
+  verifyIntersection,
+} from "./intersection.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -345,6 +356,30 @@ const copy = {
     rules:
       "Normal Sudoku rules, with no cell givens. A border clue between two adjacent cells requires that digit to appear in at least one of those two cells.",
   },
+  intersection_sum: {
+    eyebrow: "Intersection",
+    title: "Intersection Sums search",
+    lede:
+      "Search for an Intersection Sums Sudoku with as few clues as possible. There are no cell givens. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules, with no cell givens. A clue in a cell is the sum of the digits in the orthogonally adjacent cells. The clue cell itself is not part of that sum.",
+  },
+  intersection_product: {
+    eyebrow: "Intersection",
+    title: "Intersection Products search",
+    lede:
+      "Search for an Intersection Products Sudoku with as few clues as possible. There are no cell givens. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules, with no cell givens. A clue in a cell is the product of the digits in the orthogonally adjacent cells. The clue cell itself is not part of that product.",
+  },
+  intersection_pencilmark: {
+    eyebrow: "Intersection",
+    title: "Intersection Pencilmarks search",
+    lede:
+      "Search for an Intersection Pencilmarks Sudoku with as few clues as possible. There are no cell givens. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules, with no cell givens. A clue in a cell lists the digits of the orthogonally adjacent cells, written in ascending order. The clue cell itself is not included.",
+  },
 };
 
 function isSlide() {
@@ -371,6 +406,10 @@ function isDisjointGrids() {
   return variant === "disjoint-grids";
 }
 
+function isIntersection() {
+  return isIntersectionVariant(variant);
+}
+
 function clueCap() {
   if (isClassic16()) return 256;
   if (isDisjointGrids()) return 162;
@@ -390,7 +429,7 @@ function boardLength() {
 }
 
 function solutionLength() {
-  if (isEitherOr()) return 81;
+  if (isEitherOr() || isIntersection()) return 81;
   return boardLength();
 }
 
@@ -399,6 +438,7 @@ function parseBoard(text) {
   if (isEitherOr()) return eitherOrStringToPuzzle(text);
   if (isExtended()) return extendedStringToPuzzle(text);
   if (isDisjointGrids()) return disjointGridsStringToPuzzle(text);
+  if (isIntersection()) return intersectionStringToPuzzle(text, intersectionMode(variant));
   if (isSlide()) return gattaiStringToPuzzle(text);
   if (isRect()) return gattaiRectStringToPuzzle(text);
   return stringToPuzzle(text);
@@ -409,6 +449,7 @@ function boardString(puzzle) {
   if (isEitherOr()) return eitherOrPuzzleToString(puzzle);
   if (isExtended()) return extendedPuzzleToString(puzzle);
   if (isDisjointGrids()) return disjointGridsPuzzleToString(puzzle);
+  if (isIntersection()) return intersectionPuzzleToString(puzzle);
   if (isSlide()) return gattaiPuzzleToString(puzzle);
   if (isRect()) return gattaiRectPuzzleToString(puzzle);
   return puzzleToString(puzzle);
@@ -416,6 +457,7 @@ function boardString(puzzle) {
 
 function solutionString(solution) {
   if (isEitherOr()) return eitherOrSolutionToString(solution);
+  if (isIntersection()) return intersectionSolutionToString(solution);
   return boardString(solution);
 }
 
@@ -424,6 +466,7 @@ function countBoardClues(puzzle) {
   if (isEitherOr()) return eitherOrClueCount(puzzle);
   if (isExtended()) return extendedClueCount(puzzle);
   if (isDisjointGrids()) return disjointGridsClueCount(puzzle);
+  if (isIntersection()) return intersectionClueCount(puzzle);
   if (isSlide()) return gattaiClueCount(puzzle);
   if (isRect()) return gattaiRectClueCount(puzzle);
   return clueCount(puzzle);
@@ -459,6 +502,7 @@ function verifyPuzzle(puzzle) {
   if (isEitherOr()) return verifyEitherOr(puzzle);
   if (isExtended()) return verifyExtended(puzzle);
   if (isDisjointGrids()) return verifyDisjointGrids(puzzle);
+  if (isIntersection()) return verifyIntersection(puzzle, intersectionMode(variant));
   if (isSlide()) return verifyGattai(puzzle);
   if (isRect()) return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -521,6 +565,12 @@ function showBoard(puzzleStr, check, rating) {
     panel.clueCount.textContent = `${check.clues} clues`;
     panel.puzzleCaption.textContent = "Extended puzzle";
     panel.solutionCaption.textContent = "Extended solution";
+  } else if (isIntersection()) {
+    renderIntersectionPuzzleGrid(panel.puzzleGrid, puzzle);
+    renderIntersectionSolutionGrid(panel.solutionGrid, puzzle, check.solution);
+    panel.clueCount.textContent = `${check.clues} clues`;
+    panel.puzzleCaption.textContent = `${copy[variant].title.replace(" search", "")} puzzle`;
+    panel.solutionCaption.textContent = `${copy[variant].title.replace(" search", "")} solution`;
   } else if (isDisjointGrids()) {
     renderDisjointPuzzleGrid(panel.puzzleGrid, puzzle, 0);
     renderDisjointPuzzleGrid(panel.puzzleGridB, puzzle, 81);
@@ -547,7 +597,7 @@ function showBoard(puzzleStr, check, rating) {
   panel.difficulty.textContent = formatRating(rating.rating, rating.score);
   panel.puzzleString.textContent = puzzleStr;
   panel.verify.textContent =
-    `Verified on this page: ${check.clues} ${isEitherOr() ? "border clues" : "givens"}, ${check.solutions} solution, ${formatRating(rating.rating, rating.score)}.`;
+    `Verified on this page: ${check.clues} ${isEitherOr() ? "border clues" : isIntersection() ? "clues" : "givens"}, ${check.solutions} solution, ${formatRating(rating.rating, rating.score)}.`;
   panel.result.hidden = false;
   renderBreakthroughs();
 }
@@ -571,6 +621,8 @@ function updateSeedPlaceholder() {
     ? "Paste 256 tokens for Classic 16×16. Use 1–16 for givens and . or 0 for empty cells."
     : isEitherOr()
       ? "Paste 144 characters for Either Or. Use 1–9 for border clues and 0 for empty borders."
+      : isIntersection()
+        ? "Paste 81 comma-separated clues. Use 0 for a blank cell."
       : isDisjointGrids()
         ? "Paste 162 characters: Grid A, then Grid B. Use 1–9 for givens and . or 0 for empty cells."
         : `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
@@ -579,6 +631,8 @@ function updateSeedPlaceholder() {
       ? "Click a cell and type 1–9, or type 0–6 right after 1 to enter 10–16. Backspace, Delete, or . clears a cell."
       : isEitherOr()
         ? "Click a border and type 1–9, or paste a 144-character string. Backspace, Delete, 0, or . clears a border."
+        : isIntersection()
+          ? "Click a cell and type the clue digits, or paste 81 comma-separated clues. Backspace deletes a digit. Delete, 0, or . clears a cell."
         : isExtended()
           ? "Click an active cell and type 1–9, or paste a string. Black boxes cannot be edited. Backspace, Delete, 0, or . clears a cell."
           : isDisjointGrids()
@@ -609,6 +663,7 @@ function seedString() {
   if (isEitherOr()) return eitherOrPuzzleToString(seedCells);
   if (isExtended()) return extendedPuzzleToString(seedCells);
   if (isDisjointGrids()) return disjointGridsPuzzleToString(seedCells);
+  if (isIntersection()) return intersectionPuzzleToString(seedCells);
   let text = "";
   for (let i = 0; i < seedCells.length; i++) text += seedCells[i] ? String(seedCells[i]) : ".";
   return text;
@@ -628,8 +683,12 @@ function writeSeedText() {
   seedSyncing = false;
 }
 
+function emptySeedCells() {
+  return isIntersection() ? new Uint16Array(81) : new Uint8Array(boardLength());
+}
+
 function clearSeed() {
-  seedCells = new Uint8Array(boardLength());
+  seedCells = emptySeedCells();
   seedSelected = 0;
   panel.seedError.textContent = "";
   panel.seedNote.textContent = "";
@@ -639,8 +698,8 @@ function clearSeed() {
 
 function resetSeedBoard() {
   const length = boardLength();
-  if (seedCells.length !== length) {
-    seedCells = new Uint8Array(length);
+  if (seedCells.length !== length || (isIntersection() && !(seedCells instanceof Uint16Array))) {
+    seedCells = emptySeedCells();
     seedSelected = 0;
     writeSeedText();
   }
@@ -659,6 +718,20 @@ function applySeedText(raw) {
       renderSeed();
     } catch {
       // Keep the current cells until the pasted text is a complete 16×16 grid.
+    }
+    return;
+  }
+  if (isIntersection()) {
+    if (!String(raw || "").trim()) {
+      seedCells = new Uint16Array(81);
+      renderSeed();
+      return;
+    }
+    try {
+      seedCells = intersectionStringToPuzzle(raw, intersectionMode(variant));
+      renderSeed();
+    } catch {
+      // Keep the current cells until the pasted text is a complete clue string.
     }
     return;
   }
@@ -961,7 +1034,7 @@ function updateProgress() {
 function acceptPuzzle(msg) {
   if (settled || pendingStop) return;
   if (typeof msg.puzzle !== "string") return;
-  if (!isClassic16() && msg.puzzle.length !== boardLength()) return;
+  if (!isClassic16() && !isIntersection() && msg.puzzle.length !== boardLength()) return;
   let puzzle;
   try {
     puzzle = parseBoard(msg.puzzle);
@@ -1090,11 +1163,14 @@ function showVariant(next) {
   const eitherOr = isEitherOr();
   const extended = isExtended();
   const disjoint = isDisjointGrids();
+  const intersection = isIntersection();
   const wideText = slide || eitherOr || extended;
   panel.stringLabel.textContent = wide
     ? "256-token grid"
     : disjoint
       ? "162-character string"
+      : intersection
+        ? "81 comma-separated clues"
       : wideText
         ? "144-character string"
         : rect
@@ -1104,6 +1180,8 @@ function showVariant(next) {
     ? "Copy 256-token grid"
     : disjoint
       ? "Copy 162-char string"
+      : intersection
+        ? "Copy clue string"
       : wideText
         ? "Copy 144-char string"
         : rect
@@ -1152,6 +1230,8 @@ function showVariant(next) {
   panel.solutionGrid.classList.toggle("either-or", eitherOr);
   panel.puzzleGrid.classList.toggle("extended", extended);
   panel.solutionGrid.classList.toggle("extended", extended);
+  panel.puzzleGrid.classList.toggle("intersection", intersection);
+  panel.solutionGrid.classList.toggle("intersection", intersection);
   panel.puzzleString.classList.toggle("token-grid", wide);
   updateSeedPlaceholder();
   panel.seedError.textContent = "";
@@ -1190,6 +1270,23 @@ panel.seedGrid.addEventListener("keydown", (event) => {
   if (isClassic16() && seedAwaitingOnes && event.key >= "0" && event.key <= "6" && seedCells[seedSelected] === 1) {
     event.preventDefault();
     editSeedCell(10 + (event.key.charCodeAt(0) - 48));
+    return;
+  }
+  if (isIntersection() && event.key >= "0" && event.key <= "9") {
+    event.preventDefault();
+    if (event.key === "0" && !seedCells[seedSelected]) {
+      editSeedCell(0);
+      return;
+    }
+    const next = Number(String(seedCells[seedSelected] || "") + event.key);
+    if (next > 9999) return;
+    editSeedCell(next);
+    return;
+  }
+  if (isIntersection() && event.key === "Backspace") {
+    event.preventDefault();
+    const text = String(seedCells[seedSelected] || "");
+    editSeedCell(text.length > 1 ? Number(text.slice(0, -1)) : 0);
     return;
   }
   if (event.key >= "1" && event.key <= "9") {
@@ -1249,7 +1346,7 @@ panel.copyImage.addEventListener("click", async () => {
   try {
     const result = await copyGridImage(
       panel.puzzle,
-      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() || isDisjointGrids() ? panel.solution : null,
+      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() || isDisjointGrids() || isIntersection() ? panel.solution : null,
       markDiagonals(),
       isClassic16()
         ? "classic-16.png"
@@ -1259,6 +1356,8 @@ panel.copyImage.addEventListener("click", async () => {
             ? "extended.png"
             : isDisjointGrids()
               ? "disjoint-grids.png"
+              : isIntersection()
+                ? `${variant}.png`
               : isSlide()
                 ? "gattai-slide.png"
                 : isRect()
@@ -1272,6 +1371,8 @@ panel.copyImage.addEventListener("click", async () => {
             ? "extended"
             : isDisjointGrids()
               ? "disjoint-grids"
+              : isIntersection()
+                ? variant
               : isSlide()
                 ? "slide"
                 : isRect()

@@ -37,6 +37,13 @@ import {
   solveDisjointGrids,
   verifyDisjointGrids,
 } from "./disjoint-grids.js";
+import {
+  intersectionMode,
+  intersectionStringToPuzzle,
+  isIntersectionVariant,
+  solveIntersection,
+  verifyIntersection,
+} from "./intersection.js";
 
 export function startingGridLength(variant) {
   if (variant === "classic-16") return 256;
@@ -161,6 +168,13 @@ function countAndSolve(variant, puzzle) {
     if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
     return { solutions: checked.solutions, solution: solveDisjointGrids(puzzle) };
   }
+  if (isIntersectionVariant(variant)) {
+    const mode = intersectionMode(variant);
+    const checked = verifyIntersection(puzzle, mode);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveIntersection(puzzle, mode) };
+  }
   const checked = verifyVariant(variant, puzzle);
   if (checked.solutions === 0) return { solutions: 0, solution: null };
   if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
@@ -181,6 +195,30 @@ export function analyzeStartingGrid(variant, raw) {
         fail("This completed grid violates the selected variant's constraints.");
       }
       return { kind: "complete", puzzle, solution: puzzle, uniquePuzzle: null, note: "" };
+    }
+    const solved = countAndSolve(variant, puzzle);
+    if (!solved.solutions || !solved.solution) {
+      fail("This grid has no valid completion under the selected variant.");
+    }
+    if (solved.solutions === 1) {
+      return { kind: "unique", puzzle, solution: solved.solution, uniquePuzzle: puzzle, note: "" };
+    }
+    return {
+      kind: "multiple",
+      puzzle,
+      solution: solved.solution,
+      uniquePuzzle: null,
+      note: "Multiple completions — seeding from one valid solution",
+    };
+  }
+  if (isIntersectionVariant(variant)) {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+    let puzzle;
+    try {
+      puzzle = intersectionStringToPuzzle(text, intersectionMode(variant));
+    } catch (err) {
+      fail(err && err.message ? err.message : "Intersection starting grid could not be read.");
     }
     const solved = countAndSolve(variant, puzzle);
     if (!solved.solutions || !solved.solution) {

@@ -290,6 +290,42 @@ export function renderDisjointSolutionGrid(gridEl, puzzle, solution, offset) {
   fillNineGrid(gridEl, solution, offset, puzzle, true);
 }
 
+function intersectionLabel(value) {
+  return value ? String(value) : "";
+}
+
+function fillIntersectionGrid(gridEl, puzzle, solution, selected) {
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
+  gridEl.classList.add("intersection");
+  gridEl.replaceChildren();
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.dataset.index = String(i);
+    cell.setAttribute("role", "gridcell");
+    if (puzzle[i]) {
+      const label = document.createElement("span");
+      label.className = "intersection-clue";
+      label.textContent = intersectionLabel(puzzle[i]);
+      cell.appendChild(label);
+    }
+    if (solution) {
+      cell.appendChild(document.createTextNode(String(solution[i])));
+      cell.classList.add("filled");
+    }
+    if (selected === i) cell.classList.add("selected");
+    gridEl.appendChild(cell);
+  }
+}
+
+export function renderIntersectionPuzzleGrid(gridEl, puzzle) {
+  fillIntersectionGrid(gridEl, puzzle, null, -1);
+}
+
+export function renderIntersectionSolutionGrid(gridEl, puzzle, solution) {
+  fillIntersectionGrid(gridEl, puzzle, solution, -1);
+}
+
 export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   const slide = variant === "gattai";
   const rect = variant === "gattai-rectangle";
@@ -297,12 +333,14 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   const eitherOr = variant === "either-or";
   const extended = variant === "extended";
   const disjoint = variant === "disjoint-grids";
+  const intersection = variant === "intersection_sum" || variant === "intersection_product" || variant === "intersection_pencilmark";
   const marked = markKind(variant);
   gridEl.classList.toggle("gattai", slide || rect);
   gridEl.classList.toggle("rectangle", rect);
   gridEl.classList.toggle("classic16", wide);
   gridEl.classList.toggle("either-or", eitherOr);
   gridEl.classList.toggle("extended", extended);
+  gridEl.classList.toggle("intersection", intersection);
   gridEl.classList.toggle("seed-pair", disjoint);
   gridEl.classList.toggle("grid", !disjoint);
   gridEl.replaceChildren();
@@ -331,6 +369,10 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
       wrap.append(caption, grid);
       gridEl.appendChild(wrap);
     }
+    return;
+  }
+  if (intersection) {
+    fillIntersectionGrid(gridEl, puzzle, null, selected);
     return;
   }
   if (eitherOr) {
@@ -922,6 +964,70 @@ export function disjointGridsPngBlob(puzzle, solution) {
   });
 }
 
+function drawIntersectionGrid(ctx, puzzle, solution, originX, originY, size) {
+  const cell = size / 9;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(originX, originY, size, size);
+  ctx.strokeStyle = "#1d1914";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(originX + 1.5, originY + 1.5, size - 3, size - 3);
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const x = originX + c * cell;
+    const y = originY + r * cell;
+    ctx.strokeStyle = c % 3 === 2 && c !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = c % 3 === 2 && c !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x + cell, y);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    ctx.strokeStyle = r % 3 === 2 && r !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = r % 3 === 2 && r !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    if (puzzle[i]) {
+      ctx.fillStyle = "#1d1914";
+      ctx.font = `700 ${Math.round(cell * 0.22)}px "Avenir Next", "Segoe UI", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(String(puzzle[i]), x + 3, y + 3);
+    }
+    if (solution) {
+      ctx.fillStyle = "#1d4ed8";
+      ctx.font = `500 ${Math.round(cell * 0.48)}px "Avenir Next", "Segoe UI", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(solution[i]), x + cell / 2, y + cell / 2 + 2);
+    }
+  }
+}
+
+export function intersectionPngBlob(puzzle, solution, title) {
+  const size = 540;
+  const pad = 28;
+  const gap = 28;
+  const header = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header + size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, `${title} puzzle`, pad, pad + 12, size);
+  drawCaption(ctx, `${title} solution`, pad + size + gap, pad + 12, size);
+  drawIntersectionGrid(ctx, puzzle, null, pad, pad + header, size);
+  drawIntersectionGrid(ctx, puzzle, solution, pad + size + gap, pad + header, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
 export async function copyGridImage(puzzle, solution, marked, filename, kind) {
   const blobPromise =
     kind === "classic16"
@@ -932,6 +1038,8 @@ export async function copyGridImage(puzzle, solution, marked, filename, kind) {
           ? extendedPngBlob(puzzle, solution)
           : kind === "disjoint-grids"
             ? disjointGridsPngBlob(puzzle, solution)
+            : kind === "intersection_sum" || kind === "intersection_product" || kind === "intersection_pencilmark"
+              ? intersectionPngBlob(puzzle, solution, kind === "intersection_sum" ? "Intersection Sums" : kind === "intersection_product" ? "Intersection Products" : "Intersection Pencilmarks")
             : kind === "rectangle"
               ? rectPngBlob(puzzle, solution)
               : kind === "slide" || kind === true

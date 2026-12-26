@@ -7,7 +7,8 @@ importScripts(
   "./rating/classic16-rater.js",
   "./rating/either-or-rater.js",
   "./rating/extended-rater.js",
-  "./rating/disjoint-grids-rater.js"
+  "./rating/disjoint-grids-rater.js",
+  "./rating/intersection-rater.js"
 );
 
 function gridFromString(text) {
@@ -32,6 +33,8 @@ self.onmessage = (event) => {
             ? rateExtended(msg.puzzle, msg.solution)
             : msg.mode === "disjoint-grids"
               ? rateDisjointGrids(msg.puzzle, msg.solution)
+              : msg.mode === "intersection_sum" || msg.mode === "intersection_product" || msg.mode === "intersection_pencilmark"
+                ? rateIntersection(msg.puzzle, msg.solution, msg.mode === "intersection_sum" ? "sum" : msg.mode === "intersection_product" ? "product" : "pencilmark")
               : msg.mode === "gattai" || msg.mode === "gattai-rectangle"
               ? rateGattai(msg.puzzle, msg.solution, msg.mode === "gattai-rectangle" ? "rectangle" : "slide")
               : Vt(gridFromString(msg.puzzle), gridFromString(msg.solution), Gt(msg.mode), {});
