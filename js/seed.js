@@ -18,10 +18,23 @@ import {
   solveClassic16,
   verifyClassic16,
 } from "./classic16.js";
+import {
+  eitherOrSolutionFits,
+  eitherOrStringToPuzzle,
+  solveEitherOr,
+  verifyEitherOr,
+} from "./either-or.js";
+import {
+  extendedSolutionFits,
+  extendedStringToPuzzle,
+  isExtendedBlack,
+  solveExtended,
+  verifyExtended,
+} from "./extended.js";
 
 export function startingGridLength(variant) {
   if (variant === "classic-16") return 256;
-  if (variant === "gattai") return 144;
+  if (variant === "gattai" || variant === "either-or" || variant === "extended") return 144;
   if (variant === "gattai-rectangle") return 108;
   return 81;
 }
@@ -49,6 +62,8 @@ function parseGrid(variant, text) {
   try {
     if (variant === "gattai") return gattaiStringToPuzzle(text);
     if (variant === "gattai-rectangle") return gattaiRectStringToPuzzle(text);
+    if (variant === "either-or") return eitherOrStringToPuzzle(text);
+    if (variant === "extended") return extendedStringToPuzzle(text);
     return stringToPuzzle(text);
   } catch (err) {
     fail(err && err.message ? err.message : "Starting grid could not be read.");
@@ -65,6 +80,11 @@ function isComplete(variant, puzzle) {
     }
     return true;
   }
+  if (variant === "extended") {
+    for (let i = 0; i < 144; i++) if (!isExtendedBlack(i) && !puzzle[i]) return false;
+    return true;
+  }
+  if (variant === "either-or") return false;
   for (let i = 0; i < puzzle.length; i++) if (!puzzle[i]) return false;
   return true;
 }
@@ -79,6 +99,7 @@ function completedFits(variant, grid) {
   if (variant === "gattai") return gattaiSolutionFits(blank, grid);
   if (variant === "gattai-rectangle") return gattaiRectSolutionFits(blank, grid);
   if (variant === "classic-16") return classic16SolutionFits(blank, grid);
+  if (variant === "extended") return extendedSolutionFits(blank, grid);
   return solutionFits(variant, blank, grid);
 }
 
@@ -108,6 +129,18 @@ function countAndSolve(variant, puzzle) {
     if (checked.solutions === 0) return { solutions: 0, solution: null };
     if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
     return { solutions: checked.solutions, solution: solveClassic16(puzzle) };
+  }
+  if (variant === "either-or") {
+    const checked = verifyEitherOr(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveEitherOr(puzzle) };
+  }
+  if (variant === "extended") {
+    const checked = verifyExtended(puzzle);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solveExtended(puzzle) };
   }
   const checked = verifyVariant(variant, puzzle);
   if (checked.solutions === 0) return { solutions: 0, solution: null };
@@ -147,6 +180,28 @@ export function analyzeStartingGrid(variant, raw) {
   }
   const text = normalizeStartingGrid(raw);
   if (!text) return null;
+  if (variant === "either-or") {
+    let puzzle;
+    try {
+      puzzle = eitherOrStringToPuzzle(text);
+    } catch (err) {
+      fail(err && err.message ? err.message : "Either Or starting grid could not be read.");
+    }
+    const solved = countAndSolve(variant, puzzle);
+    if (!solved.solutions || !solved.solution) {
+      fail("This grid has no valid completion under the selected variant.");
+    }
+    if (solved.solutions === 1) {
+      return { kind: "unique", puzzle, solution: solved.solution, uniquePuzzle: puzzle, note: "" };
+    }
+    return {
+      kind: "multiple",
+      puzzle,
+      solution: solved.solution,
+      uniquePuzzle: null,
+      note: "Multiple completions — seeding from one valid solution",
+    };
+  }
   const puzzle = parseGrid(variant, text);
   if (isComplete(variant, puzzle)) {
     if (!completedFits(variant, puzzle)) {

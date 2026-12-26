@@ -508,6 +508,95 @@ footer,
   border-top: 2.5px solid var(--thick);
 }
 
+.grid.either-or {
+  overflow: visible;
+}
+
+.grid.either-or .cell {
+  position: relative;
+  overflow: visible;
+}
+
+.border-clue {
+  position: absolute;
+  z-index: 2;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: #1d1914;
+  color: #fffdf8;
+  display: grid;
+  place-items: center;
+  font: 700 0.68rem/1 "Avenir Next", "Segoe UI", sans-serif;
+  pointer-events: none;
+}
+
+.border-clue.border-h {
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+}
+
+.border-clue.border-v {
+  left: 50%;
+  bottom: 0;
+  transform: translate(-50%, 50%);
+}
+
+.seed-grid.either-or .border-clue {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.border-clue.empty {
+  background: #efe8da;
+  color: transparent;
+  box-shadow: inset 0 0 0 1px #d9d0c1;
+}
+
+.border-clue.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.grid.extended {
+  width: min(100%, 480px);
+  grid-template-columns: repeat(12, 1fr);
+  border: 0;
+  background: transparent;
+}
+
+.grid.extended .cell,
+.grid.extended .cell:nth-child(n) {
+  font-size: clamp(0.72rem, 2.6vw, 1.05rem);
+  background: #fff;
+  border-right: 1px solid #e4dccf;
+  border-bottom: 1px solid #e4dccf;
+  border-left: 0;
+  border-top: 0;
+}
+
+.grid.extended .cell.blocked {
+  background: #1d1914;
+  border-color: #1d1914;
+}
+
+.grid.extended .cell.edge-right {
+  border-right: 2.5px solid var(--thick);
+}
+
+.grid.extended .cell.edge-bottom {
+  border-bottom: 2.5px solid var(--thick);
+}
+
+.grid.extended .cell.edge-left {
+  border-left: 2.5px solid var(--thick);
+}
+
+.grid.extended .cell.edge-top {
+  border-top: 2.5px solid var(--thick);
+}
+
 .cell {
   aspect-ratio: 1;
   display: grid;

@@ -145,16 +145,148 @@ export function renderClassic16SolutionGrid(gridEl, puzzle, solution) {
   }
 }
 
+function extendedBlack(index) {
+  const row = (index / 12) | 0;
+  const column = index % 12;
+  const br = (row / 3) | 0;
+  const bc = (column / 3) | 0;
+  return (br === 0 && bc === 3) || (br === 1 && bc === 1) || (br === 2 && bc === 2) || (br === 3 && bc === 0);
+}
+
+function decorateExtendedCell(cell, index) {
+  const row = (index / 12) | 0;
+  const column = index % 12;
+  if (extendedBlack(index)) {
+    cell.classList.add("blocked");
+    return;
+  }
+  const right = column === 11 || extendedBlack(index + 1);
+  const down = row === 11 || extendedBlack(index + 12);
+  const left = column === 0 || extendedBlack(index - 1);
+  const up = row === 0 || extendedBlack(index - 12);
+  if (right || column % 3 === 2) cell.classList.add("edge-right");
+  if (down || row % 3 === 2) cell.classList.add("edge-bottom");
+  if (left) cell.classList.add("edge-left");
+  if (up) cell.classList.add("edge-top");
+}
+
+function eitherOrAnchor(index) {
+  if (index < 72) {
+    const row = (index / 8) | 0;
+    const column = index % 8;
+    return { cell: row * 9 + column, kind: "h" };
+  }
+  const rest = index - 72;
+  const column = (rest / 8) | 0;
+  const row = rest % 8;
+  return { cell: row * 9 + column, kind: "v" };
+}
+
+function addEitherOrBadges(gridEl, puzzle, selected, editable) {
+  const cells = gridEl.querySelectorAll(".cell");
+  for (let i = 0; i < 144; i++) {
+    if (!editable && !puzzle[i]) continue;
+    const { cell, kind } = eitherOrAnchor(i);
+    const badge = document.createElement("span");
+    badge.className = `border-clue ${kind === "h" ? "border-h" : "border-v"}`;
+    badge.dataset.index = String(i);
+    badge.setAttribute("role", "gridcell");
+    if (puzzle[i]) {
+      badge.textContent = String(puzzle[i]);
+      badge.classList.add("given");
+    } else {
+      badge.classList.add("empty");
+    }
+    if (editable && i === selected) badge.classList.add("selected");
+    cells[cell].appendChild(badge);
+  }
+}
+
+export function renderEitherOrPuzzleGrid(gridEl, puzzle) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "extended");
+  gridEl.classList.add("either-or");
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    gridEl.appendChild(cell);
+  }
+  addEitherOrBadges(gridEl, puzzle, -1, false);
+}
+
+export function renderEitherOrSolutionGrid(gridEl, puzzle, solution) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "extended");
+  gridEl.classList.add("either-or");
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell filled";
+    cell.setAttribute("role", "gridcell");
+    cell.textContent = String(solution[i]);
+    gridEl.appendChild(cell);
+  }
+  addEitherOrBadges(gridEl, puzzle, -1, false);
+}
+
+export function renderExtendedPuzzleGrid(gridEl, puzzle) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or");
+  gridEl.classList.add("extended");
+  for (let i = 0; i < 144; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateExtendedCell(cell, i);
+    if (!extendedBlack(i) && puzzle[i]) {
+      cell.textContent = String(puzzle[i]);
+      cell.classList.add("given");
+    }
+    gridEl.appendChild(cell);
+  }
+}
+
+export function renderExtendedSolutionGrid(gridEl, puzzle, solution) {
+  gridEl.replaceChildren();
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or");
+  gridEl.classList.add("extended");
+  for (let i = 0; i < 144; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.setAttribute("role", "gridcell");
+    decorateExtendedCell(cell, i);
+    if (!extendedBlack(i)) {
+      cell.textContent = String(solution[i]);
+      cell.classList.add(puzzle[i] ? "given" : "filled");
+    }
+    gridEl.appendChild(cell);
+  }
+}
+
 export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   const slide = variant === "gattai";
   const rect = variant === "gattai-rectangle";
   const wide = variant === "classic-16";
+  const eitherOr = variant === "either-or";
+  const extended = variant === "extended";
   const marked = markKind(variant);
   gridEl.classList.toggle("gattai", slide || rect);
   gridEl.classList.toggle("rectangle", rect);
   gridEl.classList.toggle("classic16", wide);
+  gridEl.classList.toggle("either-or", eitherOr);
+  gridEl.classList.toggle("extended", extended);
   gridEl.replaceChildren();
-  const length = slide ? 144 : rect ? 108 : wide ? 256 : 81;
+  if (eitherOr) {
+    for (let i = 0; i < 81; i++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      cell.setAttribute("role", "gridcell");
+      gridEl.appendChild(cell);
+    }
+    addEitherOrBadges(gridEl, puzzle, selected, true);
+    return;
+  }
+  const length = slide || extended ? 144 : rect ? 108 : wide ? 256 : 81;
   for (let i = 0; i < length; i++) {
     const cell = document.createElement("div");
     cell.className = "cell";
@@ -163,11 +295,12 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
     if (slide) decorateGattaiCell(cell, i);
     else if (rect) decorateRectCell(cell, i);
     else if (wide) decorateClassic16Cell(cell, i);
+    else if (extended) decorateExtendedCell(cell, i);
     else {
       const mark = markClass(marked, i);
       if (mark) cell.classList.add(mark);
     }
-    const active = !slide || gattaiActive(i);
+    const active = extended ? !extendedBlack(i) : !slide || gattaiActive(i);
     if (!active) {
       cell.setAttribute("aria-disabled", "true");
     } else if (puzzle[i]) {
@@ -180,7 +313,7 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
 }
 
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
-  gridEl.classList.remove("gattai", "rectangle", "classic16");
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -197,7 +330,7 @@ export function renderPuzzleGrid(gridEl, puzzle, marked) {
 }
 
 export function renderSolutionGrid(gridEl, puzzle, solution, marked) {
-  gridEl.classList.remove("gattai", "rectangle", "classic16");
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -549,15 +682,169 @@ export function classic16PngBlob(puzzle, solution) {
   });
 }
 
+function drawEitherOrGrid(ctx, puzzle, solution, originX, originY, size) {
+  const cell = size / 9;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(originX, originY, size, size);
+  ctx.strokeStyle = "#1d1914";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(originX + 1.5, originY + 1.5, size - 3, size - 3);
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const x = originX + c * cell;
+    const y = originY + r * cell;
+    ctx.strokeStyle = c % 3 === 2 && c !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = c % 3 === 2 && c !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x + cell, y);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    ctx.strokeStyle = r % 3 === 2 && r !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = r % 3 === 2 && r !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    if (!solution) continue;
+    ctx.fillStyle = "#1d4ed8";
+    ctx.font = `500 ${Math.round(cell * 0.52)}px "Avenir Next", "Segoe UI", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(solution[i]), x + cell / 2, y + cell / 2 + 1);
+  }
+  const badge = Math.max(12, cell * 0.34);
+  ctx.font = `700 ${Math.round(badge * 0.72)}px "Avenir Next", "Segoe UI", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < 144; i++) {
+    if (!puzzle[i]) continue;
+    const { cell: anchor, kind } = eitherOrAnchor(i);
+    const r = (anchor / 9) | 0;
+    const c = anchor % 9;
+    const x = originX + c * cell + (kind === "h" ? cell : cell / 2);
+    const y = originY + r * cell + (kind === "h" ? cell / 2 : cell);
+    ctx.fillStyle = "#1d1914";
+    ctx.beginPath();
+    ctx.arc(x, y, badge / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fffdf8";
+    ctx.fillText(String(puzzle[i]), x, y + 0.5);
+  }
+}
+
+export function eitherOrPngBlob(puzzle, solution) {
+  const size = 540;
+  const pad = 28;
+  const gap = 28;
+  const header = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header + size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, "Either Or puzzle", pad, pad + 12, size);
+  drawCaption(ctx, "Either Or solution", pad + size + gap, pad + 12, size);
+  drawEitherOrGrid(ctx, puzzle, null, pad, pad + header, size);
+  drawEitherOrGrid(ctx, puzzle, solution, pad + size + gap, pad + header, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
+function drawExtendedGrid(ctx, puzzle, solution, originX, originY, size) {
+  const cell = size / 12;
+  for (let i = 0; i < 144; i++) {
+    const r = (i / 12) | 0;
+    const c = i % 12;
+    const x = originX + c * cell;
+    const y = originY + r * cell;
+    if (extendedBlack(i)) {
+      ctx.fillStyle = "#1d1914";
+      ctx.fillRect(x, y, cell, cell);
+      continue;
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, cell, cell);
+    const right = c === 11 || extendedBlack(i + 1) || c % 3 === 2;
+    const down = r === 11 || extendedBlack(i + 12) || r % 3 === 2;
+    const left = c === 0 || extendedBlack(i - 1);
+    const up = r === 0 || extendedBlack(i - 12);
+    ctx.strokeStyle = "#1d1914";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    if (left) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + cell);
+    }
+    if (up) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + cell, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = right ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = right ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x + cell, y);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    ctx.strokeStyle = down ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = down ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    const given = puzzle[i];
+    const digit = solution ? solution[i] : given;
+    if (!digit) continue;
+    ctx.fillStyle = solution && !given ? "#1d4ed8" : "#1d1914";
+    ctx.font = `${solution && !given ? 500 : 700} ${Math.round(cell * 0.52)}px "Avenir Next", "Segoe UI", sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(digit), x + cell / 2, y + cell / 2 + 1);
+  }
+}
+
+export function extendedPngBlob(puzzle, solution) {
+  const size = 480;
+  const pad = 24;
+  const gap = 28;
+  const header = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header + size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, "Extended puzzle", pad, pad + 12, size);
+  drawCaption(ctx, "Extended solution", pad + size + gap, pad + 12, size);
+  drawExtendedGrid(ctx, puzzle, null, pad, pad + header, size);
+  drawExtendedGrid(ctx, puzzle, solution, pad + size + gap, pad + header, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
 export async function copyGridImage(puzzle, solution, marked, filename, kind) {
   const blobPromise =
     kind === "classic16"
       ? classic16PngBlob(puzzle, solution)
-      : kind === "rectangle"
-        ? rectPngBlob(puzzle, solution)
-        : kind === "slide" || kind === true
-          ? gattaiPngBlob(puzzle, solution, "Gattai slide")
-          : gridPngBlob(puzzle, solution, marked);
+      : kind === "either-or"
+        ? eitherOrPngBlob(puzzle, solution)
+        : kind === "extended"
+          ? extendedPngBlob(puzzle, solution)
+          : kind === "rectangle"
+            ? rectPngBlob(puzzle, solution)
+            : kind === "slide" || kind === true
+              ? gattaiPngBlob(puzzle, solution, "Gattai slide")
+              : gridPngBlob(puzzle, solution, marked);
   const canWriteImage =
     typeof ClipboardItem === "function" &&
     navigator.clipboard &&

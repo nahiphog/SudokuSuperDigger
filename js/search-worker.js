@@ -11,6 +11,17 @@ import {
   classic16PuzzleToString,
   verifyClassic16,
 } from "./classic16.js";
+import {
+  eitherOrClueCount,
+  eitherOrPuzzleToString,
+  eitherOrSolutionToString,
+  verifyEitherOr,
+} from "./either-or.js";
+import {
+  extendedClueCount,
+  extendedPuzzleToString,
+  verifyExtended,
+} from "./extended.js";
 
 let stop = false;
 
@@ -20,6 +31,8 @@ function post(msg) {
 
 function wasmFile(variant) {
   if (variant === "classic-16") return "search_classic16.wasm";
+  if (variant === "either-or") return "search_either_or.wasm";
+  if (variant === "extended") return "search_extended.wasm";
   if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "gattai-rectangle") return "search_gattai_rect.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
@@ -48,6 +61,8 @@ function wasmFile(variant) {
 
 function checkPuzzle(variant, puzzle) {
   if (variant === "classic-16") return verifyClassic16(puzzle);
+  if (variant === "either-or") return verifyEitherOr(puzzle);
+  if (variant === "extended") return verifyExtended(puzzle);
   if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "gattai-rectangle") return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -118,19 +133,25 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   const gattai = variant === "gattai";
   const rectangle = variant === "gattai-rectangle";
   const classic16 = variant === "classic-16";
-  const length = classic16 ? 256 : gattai ? 144 : rectangle ? 108 : 81;
-  let best = classic16 ? 256 : gattai ? 126 : rectangle ? 108 : 81;
+  const eitherOr = variant === "either-or";
+  const extended = variant === "extended";
+  const length = classic16 ? 256 : gattai || eitherOr || extended ? 144 : rectangle ? 108 : 81;
+  let best = classic16 ? 256 : eitherOr ? 144 : extended ? 108 : gattai ? 126 : rectangle ? 108 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
     const puzzle = readGrid(inst, inst.exports.puzzle_ptr(), length);
     const text = classic16
       ? classic16PuzzleToString(puzzle)
-      : gattai
-        ? gattaiPuzzleToString(puzzle)
-        : rectangle
-          ? gattaiRectPuzzleToString(puzzle)
-          : puzzleToString(puzzle);
+      : eitherOr
+        ? eitherOrPuzzleToString(puzzle)
+        : extended
+          ? extendedPuzzleToString(puzzle)
+          : gattai
+            ? gattaiPuzzleToString(puzzle)
+            : rectangle
+              ? gattaiRectPuzzleToString(puzzle)
+              : puzzleToString(puzzle);
     if (clues > best) return;
     if (text === lastText) return;
     let check;
@@ -141,11 +162,15 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
     }
     const counted = classic16
       ? classic16ClueCount(puzzle)
-      : gattai
-        ? gattaiClueCount(puzzle)
-        : rectangle
-          ? gattaiRectClueCount(puzzle)
-          : clueCount(puzzle);
+      : eitherOr
+        ? eitherOrClueCount(puzzle)
+        : extended
+          ? extendedClueCount(puzzle)
+          : gattai
+            ? gattaiClueCount(puzzle)
+            : rectangle
+              ? gattaiRectClueCount(puzzle)
+              : clueCount(puzzle);
     if (!check.ok || counted !== clues || !check.solution) return;
     if (clues < best) best = clues;
     lastText = text;
@@ -155,11 +180,15 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
       puzzle: text,
       solution: classic16
         ? classic16PuzzleToString(check.solution)
-        : gattai
-          ? gattaiPuzzleToString(check.solution)
-          : rectangle
-            ? gattaiRectPuzzleToString(check.solution)
-            : puzzleToString(check.solution),
+        : eitherOr
+          ? eitherOrSolutionToString(check.solution)
+          : extended
+            ? extendedPuzzleToString(check.solution)
+            : gattai
+              ? gattaiPuzzleToString(check.solution)
+              : rectangle
+                ? gattaiRectPuzzleToString(check.solution)
+                : puzzleToString(check.solution),
     });
   });
 

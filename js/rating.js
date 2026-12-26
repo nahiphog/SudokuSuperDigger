@@ -25,6 +25,8 @@ export const RATING_MODE = {
   gattai: "gattai",
   "gattai-rectangle": "gattai-rectangle",
   "classic-16": "classic-16",
+  "either-or": "either-or",
+  extended: "extended",
 };
 
 export function ratingMode(variant) {
