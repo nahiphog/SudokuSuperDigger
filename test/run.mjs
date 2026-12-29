@@ -11,6 +11,7 @@ function run(file, args = []) {
   if (result.status !== 0) process.exit(result.status || 1);
 }
 
+run("variant-menu.mjs");
 run("oracle.mjs");
 run("variant-oracle.mjs");
 run("rating.mjs");
@@ -19,4 +20,4 @@ run("seed.mjs");
 run("classic16.mjs");
 run("disjoint-grids.mjs");
 run("intersection.mjs");
-run("wasm-generate.mjs", ["4", "180000", String(Date.now())]);
+run("wasm-generate.mjs", ["4", "180000", "1357911"]);

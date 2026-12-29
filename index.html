@@ -20,79 +20,6 @@
         keeps going until you press Stop, and every better puzzle is checked for
         a unique solution before it is shown.
       </p>
-      <div class="chooser" id="variant-chooser" role="group" aria-label="Sudoku variant">
-        <div class="chooser-group">
-          <p class="chooser-label">Classic</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary is-active" data-variant="classic" aria-pressed="true">Classic</button>
-            <button type="button" class="btn btn-secondary" data-variant="classic-16" aria-pressed="false">Classic 16×16</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Diagonals</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="diagonal" aria-pressed="false">Diagonal</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti" aria-pressed="false">Anti-diagonal</button>
-            <button type="button" class="btn btn-secondary" data-variant="one-of-each" aria-pressed="false">One of each</button>
-            <button type="button" class="btn btn-secondary" data-variant="double-diagonal" aria-pressed="false">Double Diagonal</button>
-            <button type="button" class="btn btn-secondary" data-variant="hashtag" aria-pressed="false">Hashtag</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Chess</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="queen" aria-pressed="false">Queen</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-king" aria-pressed="false">Anti-King</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-knight" aria-pressed="false">Anti-Knight</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-king-and-anti-knight" aria-pressed="false">Anti-King and Anti-Knight</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-knight-or-anti-king" aria-pressed="false">Anti-Knight or Anti-King</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">2x2 subgrids</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="entropy" aria-pressed="false">Entropy</button>
-            <button type="button" class="btn btn-secondary" data-variant="quadro" aria-pressed="false">Quadro</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-battenburg" aria-pressed="false">Anti-Battenburg</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Extra regions</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="windoku" aria-pressed="false">Windoku</button>
-            <button type="button" class="btn btn-secondary" data-variant="anti-windoku" aria-pressed="false">Anti-Windoku</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Overlapping</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="gattai" aria-pressed="false">Gattai slide</button>
-            <button type="button" class="btn btn-secondary" data-variant="gattai-rectangle" aria-pressed="false">Gattai rectangle</button>
-            <button type="button" class="btn btn-secondary" data-variant="extended" aria-pressed="false">Extended</button>
-            <button type="button" class="btn btn-secondary" data-variant="disjoint-grids" aria-pressed="false">Disjoint Grids</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Miscellaneous</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="sums" aria-pressed="false">Symmetric Sums</button>
-            <button type="button" class="btn btn-secondary" data-variant="pole" aria-pressed="false">Pole Position</button>
-            <button type="button" class="btn btn-secondary" data-variant="non-consecutive" aria-pressed="false">Non-consecutive</button>
-            <button type="button" class="btn btn-secondary" data-variant="disjoint-groups" aria-pressed="false">Disjoint groups</button>
-            <button type="button" class="btn btn-secondary" data-variant="dutch" aria-pressed="false">Dutch flatmates</button>
-            <button type="button" class="btn btn-secondary" data-variant="touchy" aria-pressed="false">Touchy</button>
-            <button type="button" class="btn btn-secondary" data-variant="either-or" aria-pressed="false">Either Or</button>
-          </div>
-        </div>
-        <div class="chooser-group">
-          <p class="chooser-label">Intersection</p>
-          <div class="chooser-buttons">
-            <button type="button" class="btn btn-secondary" data-variant="intersection_sum" aria-pressed="false">Intersection Sums</button>
-            <button type="button" class="btn btn-secondary" data-variant="intersection_product" aria-pressed="false">Intersection Products</button>
-            <button type="button" class="btn btn-secondary" data-variant="intersection_pencilmark" aria-pressed="false">Intersection Pencilmarks</button>
-          </div>
-        </div>
-      </div>
     </header>
 
     <main>
@@ -103,6 +30,56 @@
         <p class="rules" id="rules">
           Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.
         </p>
+        <div class="variant-picker">
+          <label class="variant-label" for="variant-select">Variant</label>
+          <select id="variant-select" class="variant-select" aria-label="Sudoku variant">
+            <optgroup label="Classic / Size">
+              <option value="classic" selected>Classic</option>
+              <option value="classic-16">Classic 16×16</option>
+            </optgroup>
+            <optgroup label="Diagonals">
+              <option value="diagonal">Diagonal</option>
+              <option value="anti">Anti-diagonal</option>
+              <option value="one-of-each">One of each</option>
+              <option value="double-diagonal">Double Diagonal</option>
+              <option value="hashtag">Hashtag</option>
+            </optgroup>
+            <optgroup label="Chess &amp; Adjacency">
+              <option value="queen">Queen</option>
+              <option value="anti-king">Anti-King</option>
+              <option value="anti-knight">Anti-Knight</option>
+              <option value="anti-king-and-anti-knight">Anti-King and Anti-Knight</option>
+              <option value="anti-knight-or-anti-king">Anti-Knight or Anti-King</option>
+            </optgroup>
+            <optgroup label="2×2 subgrids">
+              <option value="entropy">Entropy</option>
+              <option value="quadro">Quadro</option>
+              <option value="anti-battenburg">Anti-Battenburg</option>
+            </optgroup>
+            <optgroup label="Regions &amp; Overlapping">
+              <option value="windoku">Windoku</option>
+              <option value="anti-windoku">Anti-Windoku</option>
+              <option value="gattai">Gattai slide</option>
+              <option value="gattai-rectangle">Gattai rectangle</option>
+              <option value="extended">Extended</option>
+              <option value="disjoint-grids">Disjoint Grids</option>
+            </optgroup>
+            <optgroup label="Miscellaneous">
+              <option value="sums">Symmetric Sums</option>
+              <option value="pole">Pole Position</option>
+              <option value="non-consecutive">Non-consecutive</option>
+              <option value="disjoint-groups">Disjoint groups</option>
+              <option value="dutch">Dutch flatmates</option>
+              <option value="touchy">Touchy</option>
+              <option value="either-or">Either Or</option>
+            </optgroup>
+            <optgroup label="Intersection">
+              <option value="intersection_sum">Intersection Sums</option>
+              <option value="intersection_product">Intersection Products</option>
+              <option value="intersection_pencilmark">Intersection Pencilmarks</option>
+            </optgroup>
+          </select>
+        </div>
         <div class="actions">
           <button type="button" class="btn btn-primary" id="start-button">Generate puzzle</button>
           <button type="button" class="btn btn-stop" id="stop-button" disabled>Stop</button>

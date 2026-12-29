@@ -78,35 +78,44 @@ footer,
   font-size: 1.05rem;
 }
 
-.chooser {
+.variant-picker {
   display: grid;
-  gap: 12px;
-  margin: 18px 0 8px;
+  gap: 6px;
+  margin: 0 0 14px;
 }
 
-.chooser-group {
-  display: grid;
-  gap: 8px;
-}
-
-.chooser-label {
-  margin: 0;
+.variant-label {
   color: var(--muted);
   font: 600 0.78rem/1 "Avenir Next", "Segoe UI", sans-serif;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-.chooser-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.variant-select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  padding: 0.72rem 2.6rem 0.72rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background-color: #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%230f5c56' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M3.5 6.2 8 10.4l4.5-4.2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.85rem center;
+  background-size: 16px 16px;
+  font: 600 16px/1.3 "Avenir Next", "Segoe UI", sans-serif;
 }
 
-.chooser .btn.is-active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
+.variant-select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.variant-select:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
 }
 
 .toolbar {
@@ -740,8 +749,7 @@ footer {
   }
 
   .card-head .btn,
-  .string-row .btn,
-  .chooser .btn {
+  .string-row .btn {
     width: auto;
   }
 

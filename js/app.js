@@ -116,7 +116,7 @@ const panel = {
   solution: null,
 };
 
-const chooser = document.getElementById("variant-chooser");
+const variantSelect = document.getElementById("variant-select");
 const lede = document.getElementById("lede");
 const eyebrow = document.getElementById("eyebrow");
 
@@ -611,7 +611,7 @@ function setSearching(on) {
   panel.seedClear.disabled = on;
   panel.seedGrid.setAttribute("aria-disabled", on ? "true" : "false");
   panel.seedGrid.tabIndex = on ? -1 : 0;
-  for (const button of chooser.querySelectorAll("button")) button.disabled = on;
+  variantSelect.disabled = on;
   if (on) panel.status.textContent = "";
 }
 
@@ -1142,7 +1142,10 @@ function startSearch() {
 }
 
 function showVariant(next) {
-  if (searching || pendingStop) return;
+  if (searching || pendingStop) {
+    variantSelect.value = variant;
+    return;
+  }
   searchGen += 1;
   ratingQueue = [];
   variant = next;
@@ -1237,11 +1240,7 @@ function showVariant(next) {
   panel.seedError.textContent = "";
   panel.seedNote.textContent = "";
   resetSeedBoard();
-  for (const button of chooser.querySelectorAll("button")) {
-    const on = button.dataset.variant === variant;
-    button.setAttribute("aria-pressed", on ? "true" : "false");
-    button.classList.toggle("is-active", on);
-  }
+  variantSelect.value = variant;
 }
 
 panel.start.addEventListener("click", startSearch);
@@ -1389,10 +1388,8 @@ panel.copyImage.addEventListener("click", async () => {
   }
 });
 
-chooser.addEventListener("click", (event) => {
-  const button = event.target.closest("button[data-variant]");
-  if (!button) return;
-  showVariant(button.dataset.variant);
+variantSelect.addEventListener("change", () => {
+  showVariant(variantSelect.value);
 });
 
 panel.stop.disabled = true;
