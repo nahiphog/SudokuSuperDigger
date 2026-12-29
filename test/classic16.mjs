@@ -1,13 +1,29 @@
 import { readFileSync } from "node:fs";
 import {
+  classic16ClueCount,
   classic16PuzzleToString,
+  classic16SolutionFits,
   classic16StringToPuzzle,
+  solveClassic16,
   verifyClassic16,
 } from "../js/classic16.js";
 import { analyzeStartingGrid } from "../js/seed.js";
 
 function assert(cond, message) {
   if (!cond) throw new Error(message);
+}
+
+function decodeCompact(text) {
+  assert(text.length === 256, "compact grid must be 256 characters");
+  const puzzle = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const ch = text[i];
+    if (ch === ".") puzzle[i] = 0;
+    else if (ch >= "1" && ch <= "9") puzzle[i] = ch.charCodeAt(0) - 48;
+    else if (ch >= "A" && ch <= "G") puzzle[i] = ch.charCodeAt(0) - 55;
+    else throw new Error("invalid compact character");
+  }
+  return puzzle;
 }
 
 const compact = ".".repeat(256);
@@ -20,6 +36,27 @@ assert(tokenGrid[0] === 16 && tokenGrid[1] === 10, "token parse");
 const roundTrip = classic16StringToPuzzle(classic16PuzzleToString(tokenGrid));
 assert(roundTrip[0] === 16 && roundTrip[1] === 10, "token round trip");
 
+const emptyCheck = verifyClassic16(new Uint8Array(256));
+assert(emptyCheck.solutions === 2 && !emptyCheck.unique, "empty grid is not unique");
+
+// 78-clue Classic 16×16 from the v2 engine. Compact A-G form, including adjacent digits.
+const fixturePuzzle = decodeCompact(
+  "5......G1...7...A...6..F..8.....G..1.A.3......9C7....CE.6.F..B2.......2.C.......2...1...8...F5B.8..3..B6.A.7.....7...E.5...6..3......28CB........936.1....E..7.A...C.....G.......F.......5..G8.3..2.......5.8F7....F.3.....9...D..C.B6....3...5....B8....27A.1..",
+);
+const fixtureSolution = decodeCompact(
+  "526E9B4G1CAD738FACB96D1F3782E4G5G8F12A73EB45D69C734D5CE869FGAB21FBE5382DC4G169A7269G17CA8ED3F5B484D3F9B65A271CEGC71A4EG59FB62D38DG57A28CB31F9E464936G15B2DE8C7FAE18C7F39AG6452DBBFA2D46E759CG8133A24CG91D65B8F7E157FE3A248C9BG6D9DC8B6F7G13E4A526EGB85D4F27A31C9",
+);
+assert(classic16ClueCount(fixturePuzzle) === 78, "fixture has 78 clues");
+assert(classic16SolutionFits(fixturePuzzle, fixtureSolution), "fixture solution fits");
+const fixtureStart = Date.now();
+const fixtureCheck = verifyClassic16(fixturePuzzle);
+const fixtureMs = Date.now() - fixtureStart;
+assert(fixtureCheck.ok && fixtureCheck.unique && fixtureCheck.clues === 78, "78-clue fixture is unique");
+assert(fixtureCheck.solution.every((value, index) => value === fixtureSolution[index]), "78-clue solution matches");
+assert(fixtureMs < 1000, `78-clue verify took ${fixtureMs}ms`);
+const solved = solveClassic16(fixturePuzzle);
+assert(solved && solved.every((value, index) => value === fixtureSolution[index]), "solveClassic16 recovers the fixture");
+
 const bytes = readFileSync(new URL("../wasm/search_classic16.wasm", import.meta.url));
 const t0 = Date.now();
 let best = null;
@@ -27,7 +64,7 @@ let instance;
 ({ instance } = await WebAssembly.instantiate(bytes, {
   env: {
     host_now_ms: () => Date.now(),
-    host_should_stop: () => (Date.now() - t0 >= 4000 || (best && best.clues <= 120) ? 1 : 0),
+    host_should_stop: () => (Date.now() - t0 >= 20000 || (best && best.clues <= 80) ? 1 : 0),
     host_progress: () => {},
     host_breakthrough: (clues) => {
       const mem = new Uint8Array(instance.exports.memory.buffer);
@@ -37,9 +74,23 @@ let instance;
     },
   },
 }));
+for (const name of [
+  "run_search",
+  "puzzle_ptr",
+  "solution_ptr",
+  "best_clues",
+  "seed_solution_ptr",
+  "seed_puzzle_ptr",
+  "set_seed_mode",
+  "memcpy",
+  "memset",
+]) {
+  assert(typeof instance.exports[name] === "function", `missing export ${name}`);
+}
 instance.exports.set_seed_mode(0);
 instance.exports.run_search(11, 2, 1);
 assert(best, "search published a puzzle");
+assert(best.clues <= 82, `WASM search stayed at ${best.clues} clues`);
 const check = verifyClassic16(best.puzzle);
 assert(check.ok && check.clues === best.clues, "published puzzle is unique");
 assert(best.solution.every((value) => value >= 1 && value <= 16), "solution uses 1..16");
@@ -54,4 +105,4 @@ assert(rated.rating && Number.isFinite(rated.score), "rating returns a tier and 
 const seed = analyzeStartingGrid("classic-16", classic16PuzzleToString(best.puzzle));
 assert(seed.kind === "unique", "generated puzzle is a unique starting grid");
 
-console.log("classic16 ok", best.clues, rated.rating, rated.score);
+console.log("classic16 ok", best.clues, rated.rating, rated.score, `fixture ${fixtureMs}ms`);

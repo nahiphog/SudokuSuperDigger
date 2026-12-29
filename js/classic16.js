@@ -94,17 +94,17 @@ export function classic16SolutionFits(puzzle, solution) {
   return true;
 }
 
-function candidates(values, index) {
-  let mask = 0xffff;
-  for (const peer of PEERS[index]) {
-    if (values[peer]) mask &= ~(1 << (values[peer] - 1));
-  }
-  return mask & 0xffff;
+const ALL = 0xffff;
+const CELL_HOUSE = Array.from({ length: 256 }, () => [0, 0, 0]);
+const PEER_LIST = PEERS.map((peers) => Uint8Array.from(peers));
+
+for (let h = 0; h < HOUSES.length; h++) {
+  for (const cell of HOUSES[h]) CELL_HOUSE[cell][h < 16 ? 0 : h < 32 ? 1 : 2] = h;
 }
 
 function popcnt(mask) {
   let n = 0;
-  let x = mask & 0xffff;
+  let x = mask & ALL;
   while (x) {
     n++;
     x &= x - 1;
@@ -112,46 +112,217 @@ function popcnt(mask) {
   return n;
 }
 
-function propagate(values, cand) {
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (let i = 0; i < 256; i++) {
-      if (values[i]) continue;
-      const mask = cand[i] & candidates(values, i);
-      if (!mask) return false;
-      if (mask !== cand[i]) {
-        cand[i] = mask;
-        changed = true;
-      }
-      if (popcnt(mask) === 1) {
-        values[i] = 32 - Math.clz32(mask);
-        cand[i] = mask;
-        changed = true;
+function ctz(mask) {
+  return 31 - Math.clz32(mask & -mask);
+}
+
+function createState() {
+  return {
+    val: new Uint8Array(256),
+    cand: new Uint16Array(256),
+    dirty: new Uint8Array(48),
+    solved: 0,
+  };
+}
+
+function markDirty(state, cell) {
+  const houses = CELL_HOUSE[cell];
+  state.dirty[houses[0]] = 1;
+  state.dirty[houses[1]] = 1;
+  state.dirty[houses[2]] = 1;
+}
+
+function assignCell(state, cell, digit) {
+  if (state.val[cell]) return state.val[cell] === digit;
+  const bit = 1 << (digit - 1);
+  if ((state.cand[cell] & bit) === 0) return false;
+  const queue = assignCell.queue;
+  let qh = 0;
+  let qt = 0;
+  state.val[cell] = digit;
+  state.cand[cell] = bit;
+  state.solved++;
+  queue[qt++] = cell;
+  while (qh < qt) {
+    const placed = queue[qh++];
+    const placedBit = 1 << (state.val[placed] - 1);
+    markDirty(state, placed);
+    const peers = PEER_LIST[placed];
+    for (let i = 0; i < peers.length; i++) {
+      const peer = peers[i];
+      const mask = state.cand[peer];
+      if ((mask & placedBit) === 0) continue;
+      const next = mask & ~placedBit & ALL;
+      if (!next) return false;
+      state.cand[peer] = next;
+      markDirty(state, peer);
+      if ((next & (next - 1)) === 0 && !state.val[peer]) {
+        state.val[peer] = ctz(next) + 1;
+        state.solved++;
+        queue[qt++] = peer;
       }
     }
-    for (const house of HOUSES) {
-      for (let digit = 1; digit <= 16; digit++) {
-        const bit = 1 << (digit - 1);
-        let place = -1;
-        let count = 0;
-        let present = false;
-        for (const cell of house) {
-          if (values[cell] === digit) {
-            present = true;
-            break;
-          }
-          if (!values[cell] && cand[cell] & bit) {
-            count++;
-            place = cell;
-          }
+  }
+  return true;
+}
+assignCell.queue = new Uint16Array(256);
+
+function hiddenSingles(state, house) {
+  const cells = HOUSES[house];
+  let once = 0;
+  let twice = 0;
+  let placed = 0;
+  for (let k = 0; k < 16; k++) {
+    const cell = cells[k];
+    const mask = state.cand[cell];
+    if (state.val[cell]) placed |= mask;
+    else {
+      twice |= once & mask;
+      once |= mask;
+    }
+  }
+  if (((placed | once) & ALL) !== ALL) return false;
+  let singles = once & ~twice & ~placed & ALL;
+  while (singles) {
+    const bit = singles & -singles;
+    singles &= ~bit;
+    const digit = ctz(bit) + 1;
+    let found = -1;
+    for (let k = 0; k < 16; k++) {
+      const cell = cells[k];
+      if (!state.val[cell] && state.cand[cell] & bit) {
+        found = cell;
+        break;
+      }
+    }
+    if (found < 0 || !assignCell(state, found, digit)) return false;
+  }
+  return true;
+}
+
+function eliminateMask(state, cell, bits) {
+  if (state.val[cell] || (state.cand[cell] & bits) === 0) return true;
+  const next = state.cand[cell] & ~bits & ALL;
+  if (!next) return false;
+  state.cand[cell] = next;
+  markDirty(state, cell);
+  if ((next & (next - 1)) === 0) return assignCell(state, cell, ctz(next) + 1);
+  return true;
+}
+
+function lockedCandidates(state) {
+  let eliminated = false;
+  for (let box = 0; box < 16; box++) {
+    const baseRow = (box >> 2) * 4;
+    const baseCol = (box & 3) * 4;
+    const rowMask = [0, 0, 0, 0];
+    const colMask = [0, 0, 0, 0];
+    let placed = 0;
+    for (let dr = 0; dr < 4; dr++) {
+      for (let dc = 0; dc < 4; dc++) {
+        const cell = (baseRow + dr) * 16 + baseCol + dc;
+        if (state.val[cell]) placed |= state.cand[cell];
+        else {
+          rowMask[dr] |= state.cand[cell];
+          colMask[dc] |= state.cand[cell];
         }
-        if (present) continue;
-        if (!count) return false;
-        if (count === 1 && !values[place]) {
-          values[place] = digit;
-          cand[place] = bit;
-          changed = true;
+      }
+    }
+    let rowOnce = 0;
+    let rowTwice = 0;
+    let colOnce = 0;
+    let colTwice = 0;
+    for (let i = 0; i < 4; i++) {
+      rowTwice |= rowOnce & rowMask[i];
+      rowOnce |= rowMask[i];
+      colTwice |= colOnce & colMask[i];
+      colOnce |= colMask[i];
+    }
+    const rowUnique = rowOnce & ~rowTwice & ~placed & ALL;
+    if (rowUnique) {
+      for (let dr = 0; dr < 4; dr++) {
+        const bits = rowUnique & rowMask[dr];
+        if (!bits) continue;
+        const row = baseRow + dr;
+        for (let col = 0; col < 16; col++) {
+          if (col >= baseCol && col < baseCol + 4) continue;
+          const before = state.cand[row * 16 + col];
+          if (!eliminateMask(state, row * 16 + col, bits)) return false;
+          if (state.cand[row * 16 + col] !== before) eliminated = true;
+        }
+      }
+    }
+    const colUnique = colOnce & ~colTwice & ~placed & ALL;
+    if (colUnique) {
+      for (let dc = 0; dc < 4; dc++) {
+        const bits = colUnique & colMask[dc];
+        if (!bits) continue;
+        const col = baseCol + dc;
+        for (let row = 0; row < 16; row++) {
+          if (row >= baseRow && row < baseRow + 4) continue;
+          const before = state.cand[row * 16 + col];
+          if (!eliminateMask(state, row * 16 + col, bits)) return false;
+          if (state.cand[row * 16 + col] !== before) eliminated = true;
+        }
+      }
+    }
+  }
+  if (eliminated || state.solved >= 160) return true;
+
+  for (let row = 0; row < 16; row++) {
+    const band = [0, 0, 0, 0];
+    let placed = 0;
+    for (let col = 0; col < 16; col++) {
+      const cell = row * 16 + col;
+      if (state.val[cell]) placed |= state.cand[cell];
+      else band[col >> 2] |= state.cand[cell];
+    }
+    let once = 0;
+    let twice = 0;
+    for (let slot = 0; slot < 4; slot++) {
+      twice |= once & band[slot];
+      once |= band[slot];
+    }
+    const unique = once & ~twice & ~placed & ALL;
+    if (!unique) continue;
+    for (let slot = 0; slot < 4; slot++) {
+      const bits = unique & band[slot];
+      if (!bits) continue;
+      const baseRow = (row >> 2) * 4;
+      const baseCol = slot * 4;
+      for (let dr = 0; dr < 4; dr++) {
+        if (baseRow + dr === row) continue;
+        for (let dc = 0; dc < 4; dc++) {
+          if (!eliminateMask(state, (baseRow + dr) * 16 + baseCol + dc, bits)) return false;
+        }
+      }
+    }
+  }
+  for (let col = 0; col < 16; col++) {
+    const stack = [0, 0, 0, 0];
+    let placed = 0;
+    for (let row = 0; row < 16; row++) {
+      const cell = row * 16 + col;
+      if (state.val[cell]) placed |= state.cand[cell];
+      else stack[row >> 2] |= state.cand[cell];
+    }
+    let once = 0;
+    let twice = 0;
+    for (let slot = 0; slot < 4; slot++) {
+      twice |= once & stack[slot];
+      once |= stack[slot];
+    }
+    const unique = once & ~twice & ~placed & ALL;
+    if (!unique) continue;
+    for (let slot = 0; slot < 4; slot++) {
+      const bits = unique & stack[slot];
+      if (!bits) continue;
+      const baseRow = slot * 4;
+      const baseCol = (col >> 2) * 4;
+      for (let dc = 0; dc < 4; dc++) {
+        if (baseCol + dc === col) continue;
+        for (let dr = 0; dr < 4; dr++) {
+          if (!eliminateMask(state, (baseRow + dr) * 16 + baseCol + dc, bits)) return false;
         }
       }
     }
@@ -159,59 +330,128 @@ function propagate(values, cand) {
   return true;
 }
 
-function search(values, cand, limit, found) {
-  if (!propagate(values, cand)) return;
-  let best = -1;
-  let bestMask = 0;
+function propagate(state) {
+  for (let guard = 0; guard < 4096; guard++) {
+    let any = false;
+    for (let house = 0; house < 48; house++) {
+      if (!state.dirty[house]) continue;
+      state.dirty[house] = 0;
+      any = true;
+      if (!hiddenSingles(state, house)) return false;
+    }
+    if (any) continue;
+    if (!lockedCandidates(state)) return false;
+    let dirty = false;
+    for (let house = 0; house < 48; house++) if (state.dirty[house]) dirty = true;
+    if (!dirty) return true;
+  }
+  return false;
+}
+
+function loadPuzzle(puzzle) {
+  const state = createState();
+  state.cand.fill(ALL);
+  for (let i = 0; i < 256; i++) {
+    const digit = puzzle[i];
+    if (!digit) continue;
+    if (digit > 16 || !assignCell(state, i, digit)) return null;
+  }
+  state.dirty.fill(1);
+  return state;
+}
+
+function chooseBranch(state) {
+  let bestCell = -1;
   let bestCount = 17;
   for (let i = 0; i < 256; i++) {
-    if (values[i]) continue;
-    const count = popcnt(cand[i]);
+    if (state.val[i]) continue;
+    const count = popcnt(state.cand[i]);
     if (count < bestCount) {
-      best = i;
-      bestMask = cand[i];
       bestCount = count;
-      if (count === 2) break;
+      bestCell = i;
+      if (count <= 2) break;
     }
   }
-  if (best < 0) {
-    found.push(values.slice());
+  if (bestCount <= 2) return { kind: "cell", cell: bestCell, count: bestCount };
+  let bestHouse = -1;
+  let bestDigit = 0;
+  for (let house = 0; house < 48; house++) {
+    const cells = HOUSES[house];
+    const counts = new Uint8Array(16);
+    let placed = 0;
+    for (let k = 0; k < 16; k++) {
+      const cell = cells[k];
+      if (state.val[cell]) placed |= state.cand[cell];
+      else {
+        let mask = state.cand[cell];
+        while (mask) {
+          const bit = mask & -mask;
+          counts[ctz(bit)]++;
+          mask &= mask - 1;
+        }
+      }
+    }
+    for (let digit = 0; digit < 16; digit++) {
+      if (placed & (1 << digit)) continue;
+      if (counts[digit] > 0 && counts[digit] < bestCount) {
+        bestCount = counts[digit];
+        bestHouse = house;
+        bestDigit = digit + 1;
+        if (bestCount <= 2) return { kind: "house", house: bestHouse, digit: bestDigit, count: bestCount };
+      }
+    }
+  }
+  if (bestHouse >= 0) return { kind: "house", house: bestHouse, digit: bestDigit, count: bestCount };
+  return { kind: "cell", cell: bestCell, count: bestCount };
+}
+
+function cloneState(state) {
+  return {
+    val: state.val.slice(),
+    cand: state.cand.slice(),
+    dirty: state.dirty.slice(),
+    solved: state.solved,
+  };
+}
+
+function search(state, limit, found) {
+  if (found.length >= limit) return;
+  if (!propagate(state)) return;
+  if (state.solved === 256) {
+    found.push(state.val.slice());
     return;
   }
-  for (let digit = 1; digit <= 16 && found.length < limit; digit++) {
-    if ((bestMask & (1 << (digit - 1))) === 0) continue;
-    const nextValues = values.slice();
-    const nextCand = cand.slice();
-    nextValues[best] = digit;
-    nextCand[best] = 1 << (digit - 1);
-    search(nextValues, nextCand, limit, found);
-  }
-}
-
-function startCand(values) {
-  const cand = new Uint16Array(256);
-  cand.fill(0xffff);
-  for (let i = 0; i < 256; i++) if (values[i]) cand[i] = 1 << (values[i] - 1);
-  return cand;
-}
-
-function startValues(puzzle) {
-  const values = Uint8Array.from(puzzle);
-  for (let i = 0; i < 256; i++) {
-    if (!values[i]) continue;
-    if (values[i] > 16) return null;
-    for (const peer of PEERS[i]) {
-      if (values[peer] === values[i]) return null;
+  const branch = chooseBranch(state);
+  if (branch.kind === "cell") {
+    let mask = state.cand[branch.cell];
+    while (mask && found.length < limit) {
+      const bit = mask & -mask;
+      mask &= ~bit;
+      const next = cloneState(state);
+      if (assignCell(next, branch.cell, ctz(bit) + 1)) search(next, limit, found);
     }
+    return;
   }
-  return values;
+  const cells = HOUSES[branch.house];
+  const bit = 1 << (branch.digit - 1);
+  for (let k = 0; k < 16 && found.length < limit; k++) {
+    const cell = cells[k];
+    if (state.val[cell] || (state.cand[cell] & bit) === 0) continue;
+    const next = cloneState(state);
+    if (assignCell(next, cell, branch.digit)) search(next, limit, found);
+  }
+}
+
+function collectSolutions(puzzle, limit) {
+  const state = loadPuzzle(puzzle);
+  if (!state) return [];
+  const found = [];
+  search(state, limit, found);
+  return found;
 }
 
 export function solveClassic16(puzzle) {
-  const values = startValues(puzzle);
-  if (!values) return null;
-  const found = [];
-  search(values, startCand(values), 1, found);
+  const found = collectSolutions(puzzle, 1);
   const solution = found[0] || null;
   if (!solution || !classic16SolutionFits(puzzle, solution)) return null;
   return solution;
@@ -219,12 +459,7 @@ export function solveClassic16(puzzle) {
 
 export function verifyClassic16(puzzle) {
   const clues = classic16ClueCount(puzzle);
-  const values = startValues(puzzle);
-  if (!values) {
-    return { clues, solutions: 0, unique: false, complete: true, solution: null, ok: false };
-  }
-  const found = [];
-  search(values, startCand(values), 2, found);
+  const found = collectSolutions(puzzle, 2);
   const solution = found.length === 1 ? found[0] : null;
   const ok = Boolean(solution && classic16SolutionFits(puzzle, solution));
   return {
