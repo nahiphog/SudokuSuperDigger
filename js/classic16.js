@@ -330,6 +330,86 @@ function lockedCandidates(state) {
   return true;
 }
 
+function nakedSubsets(state, size) {
+  for (let house = 0; house < 48; house++) {
+    const cells = HOUSES[house];
+    const blanks = [];
+    for (let k = 0; k < 16; k++) if (!state.val[cells[k]]) blanks.push(cells[k]);
+    const chosen = [];
+    const walk = (start) => {
+      if (chosen.length === size) {
+        let union = 0;
+        for (const cell of chosen) union |= state.cand[cell];
+        if (popcnt(union) !== size) return true;
+        for (const cell of chosen) {
+          const count = popcnt(state.cand[cell]);
+          if (count < 2 || count > size) return true;
+        }
+        for (let k = 0; k < 16; k++) {
+          const cell = cells[k];
+          if (state.val[cell] || chosen.includes(cell)) continue;
+          if (!eliminateMask(state, cell, union)) return false;
+        }
+        return true;
+      }
+      for (let i = start; i < blanks.length; i++) {
+        chosen.push(blanks[i]);
+        if (!walk(i + 1)) return false;
+        chosen.pop();
+      }
+      return true;
+    };
+    if (!walk(0)) return false;
+  }
+  return true;
+}
+
+function hiddenSubsets(state, size) {
+  for (let house = 0; house < 48; house++) {
+    const cells = HOUSES[house];
+    const digits = [];
+    for (let digit = 1; digit <= 16; digit++) {
+      let placed = false;
+      for (let k = 0; k < 16; k++) {
+        if (state.val[cells[k]] === digit) placed = true;
+      }
+      if (!placed) digits.push(digit);
+    }
+    const chosen = [];
+    const walk = (start) => {
+      if (chosen.length === size) {
+        let mask = 0;
+        for (const digit of chosen) mask |= 1 << (digit - 1);
+        let placed = 0;
+        const places = [];
+        for (let k = 0; k < 16; k++) {
+          const cell = cells[k];
+          if (state.val[cell]) placed |= state.cand[cell];
+          else if (state.cand[cell] & mask) places.push(cell);
+        }
+        if (placed & mask) return true;
+        if (places.length !== size) return true;
+        let covered = 0;
+        for (const cell of places) covered |= state.cand[cell];
+        if ((covered & mask) !== mask) return true;
+        const drop = ~mask & ALL;
+        for (const cell of places) {
+          if (!eliminateMask(state, cell, drop)) return false;
+        }
+        return true;
+      }
+      for (let i = start; i < digits.length; i++) {
+        chosen.push(digits[i]);
+        if (!walk(i + 1)) return false;
+        chosen.pop();
+      }
+      return true;
+    };
+    if (!walk(0)) return false;
+  }
+  return true;
+}
+
 function propagate(state) {
   for (let guard = 0; guard < 4096; guard++) {
     let any = false;
@@ -342,6 +422,14 @@ function propagate(state) {
     if (any) continue;
     if (!lockedCandidates(state)) return false;
     let dirty = false;
+    for (let house = 0; house < 48; house++) if (state.dirty[house]) dirty = true;
+    if (dirty) continue;
+    if (!nakedSubsets(state, 2) || !hiddenSubsets(state, 2)) return false;
+    dirty = false;
+    for (let house = 0; house < 48; house++) if (state.dirty[house]) dirty = true;
+    if (dirty) continue;
+    if (!nakedSubsets(state, 3) || !hiddenSubsets(state, 3)) return false;
+    dirty = false;
     for (let house = 0; house < 48; house++) if (state.dirty[house]) dirty = true;
     if (!dirty) return true;
   }

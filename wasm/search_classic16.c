@@ -1,7 +1,7 @@
-// Continuous least-clue search for Classic 16x16 Sudoku (v2 Super Digger).
+// Continuous least-clue search for Classic 16x16 Sudoku (v3 Joint-(P,S) 3-Stage Gated Logic-Basin Super Digger).
 // 256 cells, values 1..16, 16-bit candidate masks.
 // 100% freestanding WASM ABI compatible with wasm/search_classic16.c.
-// Compile native CLI with: gcc -O3 -DNATIVE_CLI -pthread -o search_classic16_v2 search_classic16_v2.c
+// Compile native CLI with: gcc -O3 -DNATIVE_CLI -pthread -o search_classic16_v3 search_classic16_v3.c
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -35,6 +35,7 @@ void *memset(void *dst, int c, unsigned long n) {
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
 static double host_now_ms(void);
 static int host_should_stop(void);
 static void host_breakthrough(int clues, int elapsed_ms);
@@ -43,8 +44,14 @@ static void host_breakthrough(int clues, int elapsed_ms);
 #define N 256
 #define ALL 0xFFFFu
 #define HOUSES 48
-#define UA_CAP 2048
 #define ELITE_CAP 24
+#define MAX_KEMPE 256
+
+#ifdef __wasm__
+#define TLS
+#else
+#define TLS _Thread_local
+#endif
 
 // Exported / shared buffers (WASM ABI)
 static u8 puzzle_out[N];
@@ -53,562 +60,700 @@ static u32 best_clues_value = 257;
 static u8 seed_solution[N];
 static u8 seed_puzzle[N];
 static int seed_mode = 0;
-static int seed_gens = 0;
 static int seed_puzzle_done = 0;
-static u8 seed_best[N];
-static int seed_have_best = 0;
 
-// Geometry
+// Geometry (read-only after init)
 static u8 house_cell[HOUSES][16];
 static u8 cell_houses[N][3];
 static u8 peers[N][39];
-static u8 peer_count[N];
 static int geom_ready = 0;
 
-// RNG & stop state
-static u64 rng_state;
-static u32 stop_cache;
-static u32 stop_checks;
-static double search_start_ms;
+// Per-worker RNG & stop state
+static TLS u64 rng_state;
+static TLS u32 stop_cache;
+static TLS u32 stop_checks;
+static TLS double search_start_ms;
+static TLS u32 local_best_clues = 257;
 
-// UA cache (256-bit bitmasks, small UAs <= 32 cells)
-typedef struct {
-  u64 w[4];
-  u16 size;
-} Mask256;
-
-static Mask256 ua_list[UA_CAP];
-static u32 ua_count = 0;
-static u32 ua_head = 0;
-static u16 cell_ua_deg[N];
-
-// 2-digit Kempe components for Royle swaps (size 4..10)
-#define MAX_KEMPE 256
+// Per-worker Kempe components
 typedef struct {
   u8 cells[10];
   u8 len;
   u8 d1;
   u8 d2;
 } KempeComp;
-static KempeComp kempe_list[MAX_KEMPE];
-static int kempe_count = 0;
+static TLS KempeComp kempe_list[MAX_KEMPE];
+static TLS int kempe_count = 0;
 
-// Elite pool
+// Per-worker Elite pool
 typedef struct {
   u8 sol[N];
   u8 puz[N];
   int clues;
 } EliteEntry;
-static EliteEntry elite_pool[ELITE_CAP];
-static int elite_count = 0;
+static TLS EliteEntry elite_pool[ELITE_CAP];
+static TLS int elite_count = 0;
 
-// Solver state
+// Per-worker Tabu memory
+static TLS u32 tabu_stamp[N];
+static TLS u32 tabu_clock = 1;
+static TLS u8 R_list[N][17][12];
+static TLS u8 R_cnt[N][17];
+
+// Incremental Logic State
 typedef struct {
   u16 cand[N];
   u8 val[N];
-  u64 dirty;
+  u64 dirty_hs;
+  u64 dirty_lc;
+  u64 dirty_pair;
+  u64 dirty_trip;
   u16 solved;
-} State;
+  u16 l0_solved;
+  u16 l1_solved;
+} LogicState;
 
-static State f_stack[260];
-static int f_nodes;
-static int f_cap;
-static int f_found;
-static int f_stopped;
-static int f_timeout;
-static int f_use_lc;
-static int f_use_ec;
-static int f_rand_order;
-static const u8 *f_known;
-static u8 *f_alt;
+// Grid-gen backtracking stack
+typedef struct {
+  u16 cand[N];
+  u8 val[N];
+  u16 solved;
+} GenState;
+static TLS GenState gen_stack[260];
+static TLS int gen_nodes;
 
-// Diagnostics counters (used in CLI)
-static u64 stat_solves = 0;
-static u64 stat_nodes_total = 0;
-static u64 stat_timeouts = 0;
-static u64 stat_ua_blocks = 0;
-static u64 stat_lns_tries = 0;
-static u64 stat_lns_imp = 0;
-static u64 stat_lns_side = 0;
-static u64 stat_royle_imp = 0;
-static u64 stat_grids = 0;
+// Per-worker diagnostics
+static TLS u64 stat_logic_calls = 0;
+static TLS u64 stat_resumes = 0;
+static TLS u64 stat_imp_21 = 0;
+static TLS u64 stat_imp_11 = 0;
+static TLS u64 stat_imp_over = 0;
+static TLS u64 stat_imp_lns = 0;
+static TLS u64 stat_side_11 = 0;
+static TLS u64 stat_side_over = 0;
+static TLS u64 stat_morphs = 0;
+static TLS u64 stat_grids = 0;
 
-static inline u8 popcnt16(u16 x) { return (u8)__builtin_popcount((unsigned int)x); }
+#ifndef __wasm__
+static pthread_mutex_t g_pub_mtx = PTHREAD_MUTEX_INITIALIZER;
+static EliteEntry g_shared_elite[ELITE_CAP];
+static int g_shared_elite_count = 0;
+#endif
+
+static inline u8 pop16(u16 x) { return (u8)__builtin_popcount((unsigned int)x); }
 static inline u8 ctz16(u16 x) { return (u8)__builtin_ctz((unsigned int)x); }
 static inline int ctz64(u64 x) { return __builtin_ctzll(x); }
-static inline int popcnt64(u64 x) { return __builtin_popcountll(x); }
 
 static inline u64 rng_next(void) {
-  u64 z = (rng_state += 0x9E3779B97F4A7C15ULL);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
+  u64 x = rng_state;
+  x ^= x << 13;
+  x ^= x >> 7;
+  x ^= x << 17;
+  rng_state = x;
+  return x;
 }
 
-static inline u32 rng_bounded(u32 n) { return n ? (u32)(rng_next() % n) : 0; }
+static inline u32 rng_bounded(u32 bound) {
+  return bound ? (u32)(rng_next() % (u64)bound) : 0;
+}
 
 static inline int should_stop(void) {
-  if ((stop_checks++ & 255u) == 0) stop_cache = (u32)host_should_stop();
-  return stop_cache != 0;
-}
-
-static void shuffle_u8(u8 *a, int n) {
-  for (int i = n - 1; i > 0; i--) {
-    int j = (int)rng_bounded((u32)(i + 1));
-    u8 t = a[i]; a[i] = a[j]; a[j] = t;
+  if (stop_cache) return 1;
+  if ((++stop_checks & 255u) == 0u) {
+    if (host_should_stop()) stop_cache = 1;
   }
-}
-
-static void add_peer(int a, int b) {
-  if (a == b) return;
-  for (int i = 0; i < peer_count[a]; i++) if (peers[a][i] == b) return;
-  if (peer_count[a] < 39) peers[a][peer_count[a]++] = (u8)b;
+  return (int)stop_cache;
 }
 
 static void init_geometry(void) {
   if (geom_ready) return;
-  for (int i = 0; i < N; i++) peer_count[i] = 0;
-  int h = 0;
-  for (int r = 0; r < 16; r++) {
-    for (int c = 0; c < 16; c++) {
-      int cell = r * 16 + c;
-      house_cell[h][c] = (u8)cell;
-      cell_houses[cell][0] = (u8)h;
-    }
-    h++;
+  for (int r = 0; r < 16; r++)
+    for (int c = 0; c < 16; c++)
+      house_cell[r][c] = (u8)(r * 16 + c);
+  for (int c = 0; c < 16; c++)
+    for (int r = 0; r < 16; r++)
+      house_cell[16 + c][r] = (u8)(r * 16 + c);
+  for (int b = 0; b < 16; b++) {
+    int br = (b / 4) * 4, bc = (b % 4) * 4, k = 0;
+    for (int dr = 0; dr < 4; dr++)
+      for (int dc = 0; dc < 4; dc++)
+        house_cell[32 + b][k++] = (u8)((br + dr) * 16 + (bc + dc));
   }
-  for (int c = 0; c < 16; c++) {
-    for (int r = 0; r < 16; r++) {
-      int cell = r * 16 + c;
-      house_cell[h][r] = (u8)cell;
-      cell_houses[cell][1] = (u8)h;
-    }
-    h++;
-  }
-  for (int br = 0; br < 4; br++) {
-    for (int bc = 0; bc < 4; bc++) {
-      int p = 0;
-      for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) {
-          int cell = (br * 4 + r) * 16 + bc * 4 + c;
-          house_cell[h][p++] = (u8)cell;
-          cell_houses[cell][2] = (u8)h;
-        }
-      }
-      h++;
-    }
-  }
-  for (int house = 0; house < HOUSES; house++) {
-    for (int i = 0; i < 16; i++) {
-      for (int j = 0; j < 16; j++) add_peer(house_cell[house][i], house_cell[house][j]);
+  for (int i = 0; i < N; i++) {
+    int r = i / 16, c = i % 16, b = (r / 4) * 4 + (c / 4);
+    cell_houses[i][0] = (u8)r;
+    cell_houses[i][1] = (u8)(16 + c);
+    cell_houses[i][2] = (u8)(32 + b);
+    int k = 0;
+    for (int j = 0; j < N; j++) {
+      if (j == i) continue;
+      int rj = j / 16, cj = j % 16, bj = (rj / 4) * 4 + (cj / 4);
+      if (rj == r || cj == c || bj == b) peers[i][k++] = (u8)j;
     }
   }
   geom_ready = 1;
 }
 
-static int grid_ok(const u8 *grid) {
+static int grid_ok(const u8 *g) {
   for (int h = 0; h < HOUSES; h++) {
     u16 seen = 0;
     for (int k = 0; k < 16; k++) {
-      u8 d = grid[house_cell[h][k]];
-      if (d < 1 || d > 16) return 0;
-      u16 bit = (u16)(1u << (d - 1));
-      if (seen & bit) return 0;
-      seen |= bit;
+      u8 v = g[house_cell[h][k]];
+      if (v < 1 || v > 16) return 0;
+      u16 b = (u16)(1u << (v - 1));
+      if (seen & b) return 0;
+      seen |= b;
     }
+    if (seen != ALL) return 0;
   }
   return 1;
 }
 
-static int clue_total(const u8 *g) {
-  int n = 0;
-  for (int i = 0; i < N; i++) if (g[i]) n++;
-  return n;
+static int clue_total(const u8 *puz) {
+  int c = 0;
+  for (int i = 0; i < N; i++) if (puz[i]) c++;
+  return c;
 }
 
-// ==================== FAST INCREMENTAL SOLVER (LC + EC-MRV) ====================
-static inline int assign_cell(State *s, int cell, u8 d) {
-  if (s->val[cell]) return s->val[cell] == d;
-  u16 bit = (u16)(1u << (d - 1));
-  if (!(s->cand[cell] & bit)) return 0;
+static inline void mark_dirty(LogicState *st, int idx) {
+  u64 m = (1ULL << cell_houses[idx][0]) | (1ULL << cell_houses[idx][1]) | (1ULL << cell_houses[idx][2]);
+  st->dirty_hs |= m;
+  st->dirty_lc |= m;
+  st->dirty_pair |= m;
+  st->dirty_trip |= m;
+}
+
+static int logic_assign(LogicState *st, int idx, u8 v) {
+  u16 bit = (u16)(1u << (v - 1));
+  if (!(st->cand[idx] & bit)) return 0;
+  if (st->val[idx] == v) return 1;
+  st->val[idx] = v;
+  st->cand[idx] = bit;
+  st->solved++;
+  mark_dirty(st, idx);
+
   u8 q[256];
   int qh = 0, qt = 0;
-  s->val[cell] = d;
-  s->cand[cell] = bit;
-  s->solved++;
-  q[qt++] = (u8)cell;
+  q[qt++] = (u8)idx;
   while (qh < qt) {
-    int c = q[qh++];
-    u16 cb = (u16)(1u << (s->val[c] - 1));
-    s->dirty |= (1ULL << cell_houses[c][0]) | (1ULL << cell_houses[c][1]) | (1ULL << cell_houses[c][2]);
-    const u8 *ps = peers[c];
-    for (int i = 0; i < 39; i++) {
-      int p = ps[i];
-      u16 m = s->cand[p];
-      if (m & cb) {
-        m &= (u16)~cb;
-        if (!m) return 0;
-        s->cand[p] = m;
-        s->dirty |= (1ULL << cell_houses[p][0]) | (1ULL << cell_houses[p][1]) | (1ULL << cell_houses[p][2]);
-        if ((m & (m - 1)) == 0 && !s->val[p]) {
-          s->val[p] = (u8)(ctz16(m) + 1);
-          s->solved++;
-          q[qt++] = (u8)p;
-        }
+    int cur = q[qh++];
+    u16 cb = st->cand[cur];
+    const u8 *pr = peers[cur];
+    for (int k = 0; k < 39; k++) {
+      int p = pr[k];
+      u16 m = st->cand[p];
+      if (!(m & cb)) continue;
+      m &= (u16)~cb;
+      if (!m) return 0;
+      st->cand[p] = m;
+      mark_dirty(st, p);
+      if (!st->val[p] && (m & (u16)(m - 1)) == 0) {
+        st->val[p] = (u8)(ctz16(m) + 1);
+        st->solved++;
+        q[qt++] = (u8)p;
       }
     }
   }
   return 1;
 }
 
-static int propagate_fast(State *s, int use_lc) {
-  while (s->dirty) {
-    u64 dmask = s->dirty;
-    s->dirty = 0;
-    while (dmask) {
-      int h = ctz64(dmask);
-      dmask &= dmask - 1;
-      u16 once = 0, twice = 0, placed = 0;
+static inline int logic_elim(LogicState *st, int idx, u16 mask, int *changed) {
+  u16 m = st->cand[idx];
+  u16 rem = (u16)(m & ~mask);
+  if (rem == m) return 1;
+  if (!rem) return 0;
+  *changed = 1;
+  st->cand[idx] = rem;
+  mark_dirty(st, idx);
+  if (!st->val[idx] && (rem & (u16)(rem - 1)) == 0) {
+    return logic_assign(st, idx, (u8)(ctz16(rem) + 1));
+  }
+  return 1;
+}
+
+// Pure deterministic logic propagation.
+// level 0: Singles
+// level 1: + Locked Candidates (Pointing & Claiming)
+// level 2: + Naked Pairs + Hidden Pairs
+// level 3: + Dirty-tracked Naked Triples + Hidden Triples
+// level 4: + 1-Step Bivalue Nishio (Failed-Literal Probing on bivalue cells using Level-1 propagation!)
+static int propagate_logic(LogicState *st, int level) {
+  for (;;) {
+    while (st->dirty_hs) {
+      int h = ctz64(st->dirty_hs);
+      st->dirty_hs &= st->dirty_hs - 1ULL;
+      u16 seen1 = 0, seen2 = 0, solved_m = 0;
       const u8 *hc = house_cell[h];
       for (int k = 0; k < 16; k++) {
         int c = hc[k];
-        u16 m = s->cand[c];
-        if (s->val[c]) placed |= m;
+        if (st->val[c]) solved_m |= st->cand[c];
         else {
-          twice |= (once & m);
-          once |= m;
+          u16 m = st->cand[c];
+          seen2 |= (u16)(seen1 & m);
+          seen1 |= m;
         }
       }
-      if ((placed | once) != ALL) return 0;
-      u16 singles = once & (u16)~twice & (u16)~placed;
-      while (singles) {
-        u16 bit = (u16)(singles & (u16)(-(int)singles));
-        singles &= (u16)~bit;
-        u8 dig = (u8)(ctz16(bit) + 1);
+      if ((u16)(seen1 | solved_m) != ALL) return -1;
+      u16 hs = (u16)(seen1 & ~seen2);
+      while (hs) {
+        u16 bit = (u16)(hs & (u16)-hs);
+        hs ^= bit;
+        u8 d = (u8)(ctz16(bit) + 1);
         for (int k = 0; k < 16; k++) {
           int c = hc[k];
-          if (!s->val[c] && (s->cand[c] & bit)) {
-            if (!assign_cell(s, c, dig)) return 0;
+          if (!st->val[c] && (st->cand[c] & bit)) {
+            if (!logic_assign(st, c, d)) return -1;
             break;
           }
         }
       }
     }
-    if (!s->dirty && use_lc) {
-      int elim = 0;
-      // Pointing (box -> row/col)
-      for (int b = 0; b < 16; b++) {
-        int br = (b >> 2) * 4, bc = (b & 3) * 4;
-        u16 rm[4] = {0,0,0,0}, cm[4] = {0,0,0,0}, pl = 0;
+    if (st->l0_solved == 0) st->l0_solved = st->solved;
+    if (st->solved == N) {
+      if (st->l1_solved == 0) st->l1_solved = N;
+      return 1;
+    }
+    if (level < 1) return 0;
+
+    int changed = 0;
+    u64 dlc = st->dirty_lc;
+    if (dlc) {
+      u64 dbox = dlc >> 32;
+      while (dbox) {
+        int b = ctz64(dbox);
+        dbox &= dbox - 1ULL;
+        st->dirty_lc &= ~(1ULL << (32 + b));
+        int br = (b / 4) * 4, bc = (b % 4) * 4;
+        u16 rm[4] = {0, 0, 0, 0}, cm[4] = {0, 0, 0, 0};
         for (int dr = 0; dr < 4; dr++) {
+          int rowbase = (br + dr) * 16 + bc;
           for (int dc = 0; dc < 4; dc++) {
-            int c = (br + dr) * 16 + (bc + dc);
-            if (s->val[c]) pl |= s->cand[c];
-            else { rm[dr] |= s->cand[c]; cm[dc] |= s->cand[c]; }
-          }
-        }
-        u16 ro = 0, rt = 0, co = 0, ct = 0;
-        for (int i = 0; i < 4; i++) {
-          rt |= (ro & rm[i]); ro |= rm[i];
-          ct |= (co & cm[i]); co |= cm[i];
-        }
-        u16 ru = ro & (u16)~rt & (u16)~pl;
-        if (ru) {
-          for (int dr = 0; dr < 4; dr++) {
-            u16 bits = ru & rm[dr];
-            if (!bits) continue;
-            int row = br + dr;
-            for (int col = 0; col < 16; col++) {
-              if (col >= bc && col < bc + 4) continue;
-              int cell = row * 16 + col;
-              if (!s->val[cell] && (s->cand[cell] & bits)) {
-                u16 nm = s->cand[cell] & (u16)~bits;
-                if (!nm) return 0;
-                s->cand[cell] = nm;
-                s->dirty |= (1ULL << cell_houses[cell][0]) | (1ULL << cell_houses[cell][1]) | (1ULL << cell_houses[cell][2]);
-                elim = 1;
-                if ((nm & (nm - 1)) == 0) {
-                  if (!assign_cell(s, cell, (u8)(ctz16(nm) + 1))) return 0;
-                }
-              }
+            int c = rowbase + dc;
+            if (!st->val[c]) {
+              u16 m = st->cand[c];
+              rm[dr] |= m;
+              cm[dc] |= m;
             }
           }
         }
-        u16 cu = co & (u16)~ct & (u16)~pl;
-        if (cu) {
-          for (int dc = 0; dc < 4; dc++) {
-            u16 bits = cu & cm[dc];
-            if (!bits) continue;
+        for (int dr = 0; dr < 4; dr++) {
+          u16 pt = (u16)(rm[dr] & ~(rm[(dr + 1) & 3] | rm[(dr + 2) & 3] | rm[(dr + 3) & 3]));
+          if (pt) {
+            int rb = (br + dr) * 16;
+            for (int col = 0; col < 16; col++) {
+              if (col >= bc && col < bc + 4) continue;
+              if (!logic_elim(st, rb + col, pt, &changed)) return -1;
+            }
+          }
+        }
+        for (int dc = 0; dc < 4; dc++) {
+          u16 pt = (u16)(cm[dc] & ~(cm[(dc + 1) & 3] | cm[(dc + 2) & 3] | cm[(dc + 3) & 3]));
+          if (pt) {
             int col = bc + dc;
-            for (int row = 0; row < 16; row++) {
-              if (row >= br && row < br + 4) continue;
-              int cell = row * 16 + col;
-              if (!s->val[cell] && (s->cand[cell] & bits)) {
-                u16 nm = s->cand[cell] & (u16)~bits;
-                if (!nm) return 0;
-                s->cand[cell] = nm;
-                s->dirty |= (1ULL << cell_houses[cell][0]) | (1ULL << cell_houses[cell][1]) | (1ULL << cell_houses[cell][2]);
-                elim = 1;
-                if ((nm & (nm - 1)) == 0) {
-                  if (!assign_cell(s, cell, (u8)(ctz16(nm) + 1))) return 0;
-                }
+            for (int r = 0; r < 16; r++) {
+              if (r >= br && r < br + 4) continue;
+              if (!logic_elim(st, r * 16 + col, pt, &changed)) return -1;
+            }
+          }
+        }
+        if (st->dirty_hs) break;
+      }
+      if (changed || st->dirty_hs) continue;
+
+      u64 drow = st->dirty_lc & 0xFFFFULL;
+      while (drow) {
+        int r = ctz64(drow);
+        drow &= drow - 1ULL;
+        st->dirty_lc &= ~(1ULL << r);
+        u16 bm[4] = {0, 0, 0, 0};
+        int rb = r * 16;
+        for (int col = 0; col < 16; col++) {
+          int c = rb + col;
+          if (!st->val[c]) bm[col >> 2] |= st->cand[c];
+        }
+        for (int seg = 0; seg < 4; seg++) {
+          u16 cl = (u16)(bm[seg] & ~(bm[(seg + 1) & 3] | bm[(seg + 2) & 3] | bm[(seg + 3) & 3]));
+          if (cl) {
+            int br = (r / 4) * 4, bc = seg * 4;
+            for (int dr = 0; dr < 4; dr++) {
+              if (br + dr == r) continue;
+              int rb2 = (br + dr) * 16 + bc;
+              for (int dc = 0; dc < 4; dc++)
+                if (!logic_elim(st, rb2 + dc, cl, &changed)) return -1;
+            }
+          }
+        }
+        if (st->dirty_hs) break;
+      }
+      if (changed || st->dirty_hs) continue;
+
+      u64 dcol = (st->dirty_lc >> 16) & 0xFFFFULL;
+      while (dcol) {
+        int col = ctz64(dcol);
+        dcol &= dcol - 1ULL;
+        st->dirty_lc &= ~(1ULL << (16 + col));
+        u16 bm[4] = {0, 0, 0, 0};
+        for (int r = 0; r < 16; r++) {
+          int c = r * 16 + col;
+          if (!st->val[c]) bm[r >> 2] |= st->cand[c];
+        }
+        for (int seg = 0; seg < 4; seg++) {
+          u16 cl = (u16)(bm[seg] & ~(bm[(seg + 1) & 3] | bm[(seg + 2) & 3] | bm[(seg + 3) & 3]));
+          if (cl) {
+            int br = seg * 4, bc = (col / 4) * 4;
+            for (int dc = 0; dc < 4; dc++) {
+              if (bc + dc == col) continue;
+              int c2 = bc + dc;
+              for (int dr = 0; dr < 4; dr++)
+                if (!logic_elim(st, (br + dr) * 16 + c2, cl, &changed)) return -1;
+            }
+          }
+        }
+        if (st->dirty_hs) break;
+      }
+      if (changed || st->dirty_hs) continue;
+    }
+    if (st->l1_solved == 0) st->l1_solved = st->solved;
+    if (level < 2) return 0;
+
+    u64 dp = st->dirty_pair;
+    while (dp) {
+      int h = ctz64(dp);
+      dp &= dp - 1ULL;
+      st->dirty_pair &= ~(1ULL << h);
+      const u8 *hc = house_cell[h];
+      u8 bi[16];
+      int nb = 0;
+      u16 pos[16];
+      for (int d = 0; d < 16; d++) pos[d] = 0;
+      for (int k = 0; k < 16; k++) {
+        int c = hc[k];
+        if (st->val[c]) continue;
+        u16 m = st->cand[c];
+        if (pop16(m) == 2) bi[nb++] = (u8)k;
+        u16 mm = m;
+        while (mm) {
+          int d = ctz16(mm);
+          mm &= (u16)(mm - 1);
+          pos[d] |= (u16)(1u << k);
+        }
+      }
+      for (int i = 0; i < nb; i++) {
+        u16 m = st->cand[hc[bi[i]]];
+        for (int j = i + 1; j < nb; j++) {
+          if (st->cand[hc[bi[j]]] == m) {
+            for (int k = 0; k < 16; k++) {
+              if (k == bi[i] || k == bi[j] || st->val[hc[k]]) continue;
+              if (!logic_elim(st, hc[k], m, &changed)) return -1;
+            }
+          }
+        }
+      }
+      u8 d2[16];
+      int nd2 = 0;
+      for (int d = 0; d < 16; d++) {
+        if (pop16(pos[d]) == 2) d2[nd2++] = (u8)d;
+      }
+      for (int i = 0; i < nd2; i++) {
+        u16 p = pos[d2[i]];
+        for (int j = i + 1; j < nd2; j++) {
+          if (pos[d2[j]] == p) {
+            u16 drop = (u16)~((1u << d2[i]) | (1u << d2[j]));
+            int k1 = ctz16(p);
+            int k2 = ctz16((u16)(p & (p - 1)));
+            if (!logic_elim(st, hc[k1], drop, &changed)) return -1;
+            if (!logic_elim(st, hc[k2], drop, &changed)) return -1;
+          }
+        }
+      }
+      if (changed || st->dirty_hs) break;
+    }
+    if (changed || st->dirty_hs || st->dirty_lc) continue;
+    if (level < 3) return 0;
+
+    // Tier 3: Dirty-tracked Naked Triples + Hidden Triples
+    u64 dt = st->dirty_trip;
+    while (dt) {
+      int h = ctz64(dt);
+      dt &= dt - 1ULL;
+      st->dirty_trip &= ~(1ULL << h);
+      const u8 *hc = house_cell[h];
+      u8 t3[16];
+      int nt3 = 0;
+      u16 pos[16];
+      for (int d = 0; d < 16; d++) pos[d] = 0;
+      for (int k = 0; k < 16; k++) {
+        int c = hc[k];
+        if (st->val[c]) continue;
+        u16 m = st->cand[c];
+        int pc = pop16(m);
+        if (pc == 2 || pc == 3) t3[nt3++] = (u8)k;
+        u16 mm = m;
+        while (mm) {
+          int d = ctz16(mm);
+          mm &= (u16)(mm - 1);
+          pos[d] |= (u16)(1u << k);
+        }
+      }
+      for (int i = 0; i < nt3; i++) {
+        u16 mi = st->cand[hc[t3[i]]];
+        for (int j = i + 1; j < nt3; j++) {
+          u16 mij = (u16)(mi | st->cand[hc[t3[j]]]);
+          if (pop16(mij) > 3) continue;
+          for (int l = j + 1; l < nt3; l++) {
+            u16 m = (u16)(mij | st->cand[hc[t3[l]]]);
+            if (pop16(m) == 3) {
+              for (int k = 0; k < 16; k++) {
+                if (k == t3[i] || k == t3[j] || k == t3[l] || st->val[hc[k]]) continue;
+                if (!logic_elim(st, hc[k], m, &changed)) return -1;
               }
             }
           }
         }
       }
-      // Claiming (row/col -> box) at shallow/wide states where branching is expensive
-      if (!elim && s->solved < 160) {
-        for (int r = 0; r < 16; r++) {
-          u16 sm[4] = {0,0,0,0}, pl = 0;
-          for (int c = 0; c < 16; c++) {
-            int cell = r * 16 + c;
-            if (s->val[cell]) pl |= s->cand[cell];
-            else sm[c >> 2] |= s->cand[cell];
-          }
-          u16 o = 0, tw = 0;
-          for (int s4 = 0; s4 < 4; s4++) { tw |= (o & sm[s4]); o |= sm[s4]; }
-          u16 uq = o & (u16)~tw & (u16)~pl;
-          if (uq) {
-            for (int s4 = 0; s4 < 4; s4++) {
-              u16 bits = uq & sm[s4];
-              if (!bits) continue;
-              int br = (r >> 2) * 4, bc = s4 * 4;
-              for (int dr = 0; dr < 4; dr++) {
-                if (br + dr == r) continue;
-                for (int dc = 0; dc < 4; dc++) {
-                  int cell = (br + dr) * 16 + (bc + dc);
-                  if (!s->val[cell] && (s->cand[cell] & bits)) {
-                    u16 nm = s->cand[cell] & (u16)~bits;
-                    if (!nm) return 0;
-                    s->cand[cell] = nm;
-                    s->dirty |= (1ULL << cell_houses[cell][0]) | (1ULL << cell_houses[cell][1]) | (1ULL << cell_houses[cell][2]);
-                    if ((nm & (nm - 1)) == 0) {
-                      if (!assign_cell(s, cell, (u8)(ctz16(nm) + 1))) return 0;
-                    }
-                  }
-                }
+      u8 d3[16];
+      int nd3 = 0;
+      for (int d = 0; d < 16; d++) {
+        int pc = pop16(pos[d]);
+        if (pc == 2 || pc == 3) d3[nd3++] = (u8)d;
+      }
+      for (int i = 0; i < nd3; i++) {
+        u16 pi = pos[d3[i]];
+        for (int j = i + 1; j < nd3; j++) {
+          u16 pij = (u16)(pi | pos[d3[j]]);
+          if (pop16(pij) > 3) continue;
+          for (int l = j + 1; l < nd3; l++) {
+            u16 p = (u16)(pij | pos[d3[l]]);
+            if (pop16(p) == 3) {
+              u16 drop = (u16)~((1u << d3[i]) | (1u << d3[j]) | (1u << d3[l]));
+              u16 pm = p;
+              while (pm) {
+                int k = ctz16(pm);
+                pm &= (u16)(pm - 1);
+                if (!logic_elim(st, hc[k], drop, &changed)) return -1;
               }
             }
           }
         }
-        for (int c = 0; c < 16; c++) {
-          u16 sm[4] = {0,0,0,0}, pl = 0;
-          for (int r = 0; r < 16; r++) {
-            int cell = r * 16 + c;
-            if (s->val[cell]) pl |= s->cand[cell];
-            else sm[r >> 2] |= s->cand[cell];
-          }
-          u16 o = 0, tw = 0;
-          for (int s4 = 0; s4 < 4; s4++) { tw |= (o & sm[s4]); o |= sm[s4]; }
-          u16 uq = o & (u16)~tw & (u16)~pl;
-          if (uq) {
-            for (int s4 = 0; s4 < 4; s4++) {
-              u16 bits = uq & sm[s4];
-              if (!bits) continue;
-              int br = s4 * 4, bc = (c >> 2) * 4;
-              for (int dc = 0; dc < 4; dc++) {
-                if (bc + dc == c) continue;
-                for (int dr = 0; dr < 4; dr++) {
-                  int cell = (br + dr) * 16 + (bc + dc);
-                  if (!s->val[cell] && (s->cand[cell] & bits)) {
-                    u16 nm = s->cand[cell] & (u16)~bits;
-                    if (!nm) return 0;
-                    s->cand[cell] = nm;
-                    s->dirty |= (1ULL << cell_houses[cell][0]) | (1ULL << cell_houses[cell][1]) | (1ULL << cell_houses[cell][2]);
-                    if ((nm & (nm - 1)) == 0) {
-                      if (!assign_cell(s, cell, (u8)(ctz16(nm) + 1))) return 0;
-                    }
-                  }
-                }
-              }
-            }
-          }
+      }
+      if (changed || st->dirty_hs) break;
+    }
+    if (changed || st->dirty_hs || st->dirty_lc || st->dirty_pair) continue;
+    if (level < 4) return 0;
+
+    // Tier 4: 1-Step Bivalue + Bilocal Nishio (Failed-Literal Probing with Level-1 propagation!)
+    int max_p = (level >= 5) ? 44 : 18;
+    int probed = 0;
+    for (int i = 0; i < N && probed < max_p; i++) {
+      if (st->val[i] || pop16(st->cand[i]) != 2) continue;
+      probed++;
+      u16 m = st->cand[i];
+      u8 v1 = (u8)(ctz16(m) + 1);
+      u8 v2 = (u8)(ctz16((u16)(m & (m - 1))) + 1);
+      LogicState t1 = *st;
+      int r1 = logic_assign(&t1, i, v1) ? propagate_logic(&t1, 1) : -1;
+      if (r1 == -1) { if (!logic_assign(st, i, v2)) return -1; changed = 1; break; }
+      LogicState t2 = *st;
+      int r2 = logic_assign(&t2, i, v2) ? propagate_logic(&t2, 1) : -1;
+      if (r2 == -1) { if (!logic_assign(st, i, v1)) return -1; changed = 1; break; }
+      for (int j = 0; j < N; j++) {
+        if (st->val[j]) continue;
+        u16 uni = (u16)(t1.cand[j] | t2.cand[j]);
+        u16 drop = (u16)(st->cand[j] & ~uni);
+        if (drop) { if (!logic_elim(st, j, drop, &changed)) return -1; }
+      }
+      if (changed || st->dirty_hs) break;
+    }
+    if (!changed && !st->dirty_hs && probed < max_p) {
+      for (int h = 0; h < HOUSES && probed < max_p && !changed; h++) {
+        const u8 *hc = house_cell[h];
+        u16 pos[16];
+        for (int d = 0; d < 16; d++) pos[d] = 0;
+        for (int k = 0; k < 16; k++) {
+          int c = hc[k]; if (st->val[c]) continue;
+          u16 mm = st->cand[c];
+          while (mm) { int d = ctz16(mm); mm &= (u16)(mm - 1); pos[d] |= (u16)(1u << k); }
         }
+        for (int d = 0; d < 16 && probed < max_p; d++) {
+          if (pop16(pos[d]) != 2) continue;
+          probed++;
+          int c1 = hc[ctz16(pos[d])];
+          int c2 = hc[ctz16((u16)(pos[d] & (pos[d] - 1)))];
+          u8 v = (u8)(d + 1);
+          LogicState t1 = *st;
+          int r1 = logic_assign(&t1, c1, v) ? propagate_logic(&t1, 1) : -1;
+          if (r1 == -1) { if (!logic_assign(st, c2, v)) return -1; changed = 1; break; }
+          LogicState t2 = *st;
+          int r2 = logic_assign(&t2, c2, v) ? propagate_logic(&t2, 1) : -1;
+          if (r2 == -1) { if (!logic_assign(st, c1, v)) return -1; changed = 1; break; }
+          for (int j = 0; j < N; j++) {
+            if (st->val[j]) continue;
+            u16 uni = (u16)(t1.cand[j] | t2.cand[j]);
+            u16 drop = (u16)(st->cand[j] & ~uni);
+            if (drop) { if (!logic_elim(st, j, drop, &changed)) return -1; }
+          }
+          if (changed || st->dirty_hs) break;
+        }
+      }
+    }
+    if (changed || st->dirty_hs || st->dirty_lc || st->dirty_pair || st->dirty_trip) continue;
+    return 0;
+  }
+}
+
+static int solve_logic(const u8 *puz, int level, LogicState *out_st) {
+  stat_logic_calls++;
+  LogicState local;
+  LogicState *st = out_st ? out_st : &local;
+  for (int i = 0; i < N; i++) { st->cand[i] = ALL; st->val[i] = 0; }
+  u64 all_h = (1ULL << HOUSES) - 1ULL;
+  st->dirty_hs = all_h;
+  st->dirty_lc = all_h;
+  st->dirty_pair = all_h;
+  st->dirty_trip = all_h;
+  st->solved = 0; st->l0_solved = 0; st->l1_solved = 0;
+  for (int i = 0; i < N; i++) {
+    if (puz[i] && !logic_assign(st, i, puz[i])) return -1;
+  }
+  return propagate_logic(st, level);
+}
+
+
+static int solve_logic_gated(const u8 *puz, int gate_lvl, LogicState *out_st) {
+  LogicState local;
+  LogicState *st = out_st ? out_st : &local;
+  int r = solve_logic(puz, 2, st);
+  if (r == 0 && gate_lvl >= 1 && st->solved >= 155) {
+    r = propagate_logic(st, 3);
+  }
+  if (r == 0 && gate_lvl >= 2 && st->solved >= 180) {
+    r = propagate_logic(st, 4);
+  }
+  return r;
+}
+
+static inline int resume_logic_gated(const LogicState *base, int add_cell, u8 v, int gate_lvl, LogicState *out_st) {
+  stat_resumes++;
+  *out_st = *base;
+  out_st->l0_solved = 0;
+  out_st->l1_solved = 0;
+  if (!logic_assign(out_st, add_cell, v)) return -1;
+  int r = propagate_logic(out_st, 2);
+  if (r == 0 && gate_lvl >= 1 && out_st->solved >= 155) {
+    r = propagate_logic(out_st, 3);
+  }
+  if (r == 0 && gate_lvl >= 2 && out_st->solved >= 185) {
+    r = propagate_logic(out_st, 4);
+  }
+  return r;
+}
+
+static inline int resume_logic(const LogicState *base, int add_cell, u8 v, int level, LogicState *out_st) {
+  stat_resumes++;
+  *out_st = *base;
+  out_st->l0_solved = 0;
+  out_st->l1_solved = 0;
+  if (!logic_assign(out_st, add_cell, v)) return -1;
+  return propagate_logic(out_st, level);
+}
+
+// ============================================================
+// Random 16x16 Solution Grid Generator (Low-UA4 screened)
+// ============================================================
+static int gen_assign(GenState *st, int idx, u8 v) {
+  u16 bit = (u16)(1u << (v - 1));
+  if (!(st->cand[idx] & bit)) return 0;
+  if (st->val[idx] == v) return 1;
+  st->val[idx] = v;
+  st->cand[idx] = bit;
+  st->solved++;
+  u8 q[256];
+  int qh = 0, qt = 0;
+  q[qt++] = (u8)idx;
+  while (qh < qt) {
+    int cur = q[qh++];
+    u16 cb = st->cand[cur];
+    const u8 *pr = peers[cur];
+    for (int k = 0; k < 39; k++) {
+      int p = pr[k];
+      u16 m = st->cand[p];
+      if (!(m & cb)) continue;
+      m &= (u16)~cb;
+      if (!m) return 0;
+      st->cand[p] = m;
+      if (!st->val[p] && (m & (u16)(m - 1)) == 0) {
+        st->val[p] = (u8)(ctz16(m) + 1);
+        st->solved++;
+        q[qt++] = (u8)p;
       }
     }
   }
   return 1;
 }
 
-static void dfs_fast(int depth) {
-  if (f_found >= 2 || f_timeout || f_stopped) return;
-  if (should_stop()) { f_stopped = 1; return; }
-  if (f_cap > 0 && f_nodes >= f_cap) { f_timeout = 1; return; }
-  State *s = &f_stack[depth];
-  if (!propagate_fast(s, f_use_lc)) return;
-  if (s->solved == N) {
-    f_found++;
-    if (f_alt) {
-      int diff = (f_known == 0);
-      if (f_known) {
-        for (int i = 0; i < N; i++) if (s->val[i] != f_known[i]) { diff = 1; break; }
-      }
-      if (diff || f_found == 1) {
-        for (int i = 0; i < N; i++) f_alt[i] = s->val[i];
-      }
-    }
-    return;
-  }
-
-  int best_type = 0, best_n = 17, best_cell = -1, best_h = -1, best_d = -1;
-  int start = f_rand_order ? (int)rng_bounded(N) : 0;
-  for (int t = 0; t < N; t++) {
-    int i = (start + t) & 255;
-    if (s->val[i]) continue;
-    int n = popcnt16(s->cand[i]);
-    if (n < best_n) {
-      best_n = n; best_cell = i;
-      if (n == 2) break;
-    }
-  }
-
-  if (f_use_ec && best_n > 2) {
-    int hstart = f_rand_order ? (int)rng_bounded(HOUSES) : 0;
-    for (int ht = 0; ht < HOUSES; ht++) {
-      int h = (hstart + ht) % HOUSES;
-      const u8 *hc = house_cell[h];
-      u8 cnt[16];
-      for (int d = 0; d < 16; d++) cnt[d] = 0;
-      u16 placed = 0;
-      for (int k = 0; k < 16; k++) {
-        int c = hc[k];
-        if (s->val[c]) placed |= s->cand[c];
-        else {
-          u16 m = s->cand[c];
-          while (m) {
-            u16 b = (u16)(m & (u16)(-(int)m));
-            m &= (u16)~b;
-            cnt[ctz16(b)]++;
-          }
-        }
-      }
-      for (int d = 0; d < 16; d++) {
-        if (placed & (1u << d)) continue;
-        if (cnt[d] < best_n) {
-          best_n = cnt[d]; best_type = 1; best_h = h; best_d = d + 1;
-          if (best_n == 2) goto chosen;
-        }
-      }
-    }
-  }
-chosen:
-  if (depth + 1 >= 260) { f_timeout = 1; return; }
-  if (best_type == 0) {
-    u16 mask = s->cand[best_cell];
-    u8 digs[16];
-    int dn = 0;
-    if (f_known) {
-      u16 w = (u16)(mask & (u16)~(1u << (f_known[best_cell] - 1)));
-      while (w) {
-        u16 b = (u16)(w & (u16)(-(int)w));
-        w &= (u16)~b;
-        digs[dn++] = (u8)(ctz16(b) + 1);
-      }
-      if (f_rand_order && dn > 1) shuffle_u8(digs, dn);
-      if (mask & (u16)(1u << (f_known[best_cell] - 1))) digs[dn++] = f_known[best_cell];
-    } else {
-      while (mask) {
-        u16 b = (u16)(mask & (u16)(-(int)mask));
-        mask &= (u16)~b;
-        digs[dn++] = (u8)(ctz16(b) + 1);
-      }
-      if (f_rand_order && dn > 1) shuffle_u8(digs, dn);
-    }
-    for (int i = 0; i < dn; i++) {
-      f_nodes++;
-      f_stack[depth + 1] = *s;
-      if (assign_cell(&f_stack[depth + 1], best_cell, digs[i])) dfs_fast(depth + 1);
-      if (f_found >= 2 || f_timeout || f_stopped) return;
-    }
-  } else {
-    const u8 *hc = house_cell[best_h];
-    u16 bit = (u16)(1u << (best_d - 1));
-    u8 cells[16];
-    int cn = 0, known_c = -1;
-    for (int k = 0; k < 16; k++) {
-      int c = hc[k];
-      if (!s->val[c] && (s->cand[c] & bit)) {
-        if (f_known && f_known[c] == best_d) known_c = c;
-        else cells[cn++] = (u8)c;
-      }
-    }
-    if (f_rand_order && cn > 1) shuffle_u8(cells, cn);
-    if (known_c >= 0) cells[cn++] = (u8)known_c;
-    for (int i = 0; i < cn; i++) {
-      f_nodes++;
-      f_stack[depth + 1] = *s;
-      if (assign_cell(&f_stack[depth + 1], cells[i], (u8)best_d)) dfs_fast(depth + 1);
-      if (f_found >= 2 || f_timeout || f_stopped) return;
-    }
-  }
-}
-
-// Returns: 0 (unsat), 1 (unique), 2 (non-unique, alt filled), -1 (stopped), -2 (node cap timeout)
-static int solve_fast(const u8 *givens, const u8 *known, u8 *alt, int cap, int rand_order) {
-  State *s = &f_stack[0];
-  for (int i = 0; i < N; i++) { s->cand[i] = ALL; s->val[i] = 0; }
-  s->dirty = (1ULL << HOUSES) - 1;
-  s->solved = 0;
+static int gen_dfs(int depth) {
+  GenState *st = &gen_stack[depth];
+  if (st->solved == N) return 1;
+  if (++gen_nodes > 50000) return 0;
+  int best = -1, best_c = 17;
   for (int i = 0; i < N; i++) {
-    if (givens[i]) {
-      if (givens[i] > 16 || !assign_cell(s, i, givens[i])) return 0;
-    }
+    if (st->val[i]) continue;
+    int pc = pop16(st->cand[i]);
+    if (pc < best_c) { best_c = pc; best = i; if (pc <= 2) break; }
   }
-  f_nodes = 0; f_cap = cap; f_found = 0; f_stopped = 0; f_timeout = 0;
-  f_use_lc = 1; f_use_ec = 1; f_rand_order = rand_order;
-  f_known = known; f_alt = alt;
-  dfs_fast(0);
-  stat_solves++;
-  stat_nodes_total += (u64)f_nodes;
-  if (f_stopped) return -1;
-  if (f_timeout) { stat_timeouts++; return -2; }
-  return f_found;
+  if (best < 0 || best_c == 0) return 0;
+  u8 vals[16];
+  int nv = 0;
+  u16 m = st->cand[best];
+  while (m) { vals[nv++] = (u8)(ctz16(m) + 1); m &= (u16)(m - 1); }
+  for (int i = nv - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = vals[i]; vals[i] = vals[j]; vals[j] = t;
+  }
+  for (int k = 0; k < nv; k++) {
+    gen_stack[depth + 1] = *st;
+    if (gen_assign(&gen_stack[depth + 1], best, vals[k]) && gen_dfs(depth + 1)) return 1;
+  }
+  return 0;
 }
 
-// ==================== RANDOM 16x16 GRID GENERATOR (LOW-UA4 SCREENED) ====================
-static int fill_random_one(u8 *grid) {
-  for (int attempt = 0; attempt < 64; attempt++) {
-    if (should_stop()) return 0;
-    State *s = &f_stack[0];
-    for (int i = 0; i < N; i++) { s->cand[i] = ALL; s->val[i] = 0; }
-    s->dirty = (1ULL << HOUSES) - 1;
-    s->solved = 0;
-    int ok = 1;
-    while (s->solved < N) {
-      if (!propagate_fast(s, 0)) { ok = 0; break; }
-      if (s->solved == N) break;
-      int best = -1, bn = 17;
-      int start = (int)rng_bounded(N);
-      for (int t = 0; t < N; t++) {
-        int i = (start + t) & 255;
-        if (!s->val[i]) {
-          int n = popcnt16(s->cand[i]);
-          if (n < bn) { bn = n; best = i; if (n == 2) break; }
-        }
-      }
-      u8 digs[16]; int dn = 0; u16 m = s->cand[best]; if (!m) { ok = 0; break; }
-      while (m) { u16 b = (u16)(m & (u16)(-(int)m)); m &= (u16)~b; digs[dn++] = (u8)(ctz16(b) + 1); }
-      u8 d = digs[rng_bounded((u32)dn)];
-      if (!assign_cell(s, best, d)) { ok = 0; break; }
+static int fill_random_one(u8 *sol) {
+  for (int att = 0; att < 12; att++) {
+    GenState *st = &gen_stack[0];
+    for (int i = 0; i < N; i++) { st->cand[i] = ALL; st->val[i] = 0; }
+    st->solved = 0;
+    u8 perm[16];
+    for (int i = 0; i < 16; i++) perm[i] = (u8)(i + 1);
+    for (int i = 15; i > 0; i--) {
+      int j = (int)rng_bounded((u32)(i + 1));
+      u8 t = perm[i]; perm[i] = perm[j]; perm[j] = t;
     }
-    if (ok && grid_ok(s->val)) {
-      for (int i = 0; i < N; i++) grid[i] = s->val[i];
+    int ok = 1;
+    for (int k = 0; k < 16; k++) if (!gen_assign(st, house_cell[32][k], perm[k])) { ok = 0; break; }
+    if (!ok) continue;
+    gen_nodes = 0;
+    if (gen_dfs(0)) {
+      int d = 0;
+      while (gen_stack[d].solved < N) d++;
+      for (int i = 0; i < N; i++) sol[i] = gen_stack[d].val[i];
+      stat_grids++;
       return 1;
     }
   }
   return 0;
 }
 
-static int count_ua4(const u8 *g) {
+static int count_ua4(const u8 *sol) {
   int cnt = 0;
   for (int r1 = 0; r1 < 16; r1++) {
     for (int r2 = r1 + 1; r2 < 16; r2++) {
+      int same_band = (r1 / 4 == r2 / 4);
       for (int c1 = 0; c1 < 16; c1++) {
-        u8 a = g[r1 * 16 + c1];
-        u8 c = g[r2 * 16 + c1];
+        u8 a = sol[r1 * 16 + c1], b = sol[r2 * 16 + c1];
         for (int c2 = c1 + 1; c2 < 16; c2++) {
-          if (g[r1 * 16 + c2] == c && g[r2 * 16 + c2] == a) cnt++;
+          if (sol[r1 * 16 + c2] == b && sol[r2 * 16 + c2] == a) {
+            if (same_band || (c1 / 4 == c2 / 4)) cnt++;
+          }
         }
       }
     }
@@ -616,809 +761,876 @@ static int count_ua4(const u8 *g) {
   return cnt;
 }
 
-static int fill_random_screened(u8 *grid, int candidates) {
-  u8 best_g[N], tmp[N];
-  int best_ua4 = 100000;
-  int got = 0;
-  for (int t = 0; t < candidates; t++) {
-    if (!fill_random_one(tmp)) continue;
-    int u4 = count_ua4(tmp);
-    if (!got || u4 < best_ua4) {
-      best_ua4 = u4;
-      for (int i = 0; i < N; i++) best_g[i] = tmp[i];
-      got = 1;
+
+static int minimize_logic(u8 *puz, int cur_c, int level);
+
+static int sym_gen_dfs(int depth) {
+  GenState *st = &gen_stack[depth];
+  if (st->solved == N) return 1;
+  if (++gen_nodes > 50000) return 0;
+  int best = -1, best_c = 17;
+  for (int i = 0; i < 128; i++) {
+    if (st->val[i]) continue;
+    int pc = pop16(st->cand[i]);
+    if (pc < best_c) { best_c = pc; best = i; if (pc <= 2) break; }
+  }
+  if (best < 0 || best_c == 0) return 0;
+  u8 vals[16]; int nv = 0; u16 m = st->cand[best];
+  while (m) { vals[nv++] = (u8)(ctz16(m) + 1); m &= (u16)(m - 1); }
+  for (int i = nv - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = vals[i]; vals[i] = vals[j]; vals[j] = t;
+  }
+  for (int k = 0; k < nv; k++) {
+    gen_stack[depth + 1] = *st;
+    u8 v = vals[k], v2 = (u8)(17 - v);
+    if (gen_assign(&gen_stack[depth + 1], best, v) &&
+        gen_assign(&gen_stack[depth + 1], 255 - best, v2) &&
+        sym_gen_dfs(depth + 1)) return 1;
+  }
+  return 0;
+}
+
+static int fill_sym180_one(u8 *sol) {
+  for (int att = 0; att < 16; att++) {
+    GenState *st = &gen_stack[0];
+    for (int i = 0; i < N; i++) { st->cand[i] = ALL; st->val[i] = 0; }
+    st->solved = 0;
+    u8 perm[16];
+    for (int i = 0; i < 16; i++) perm[i] = (u8)(i + 1);
+    for (int i = 15; i > 0; i--) {
+      int j = (int)rng_bounded((u32)(i + 1));
+      u8 t = perm[i]; perm[i] = perm[j]; perm[j] = t;
     }
-  }
-  if (!got) return 0;
-  for (int i = 0; i < N; i++) grid[i] = best_g[i];
-  stat_grids++;
-  return 1;
-}
-
-// ==================== CLEAN UA CACHE & 2-DIGIT KEMPE MINING ====================
-static void ua_clear(void) {
-  ua_count = 0;
-  ua_head = 0;
-  for (int i = 0; i < N; i++) cell_ua_deg[i] = 0;
-}
-
-static void ua_add(Mask256 m) {
-  if (m.size == 0 || m.size > 32) return; // keep UA cache focused on small, high-leverage UAs!
-  for (u32 i = 0; i < ua_count; i++) {
-    if (ua_list[i].w[0] == m.w[0] && ua_list[i].w[1] == m.w[1] &&
-        ua_list[i].w[2] == m.w[2] && ua_list[i].w[3] == m.w[3]) return;
-  }
-  ua_list[ua_head] = m;
-  ua_head = (ua_head + 1) % UA_CAP;
-  if (ua_count < UA_CAP) ua_count++;
-}
-
-static void ua_add_diff(const u8 *a, const u8 *b) {
-  Mask256 m = {{0, 0, 0, 0}, 0};
-  int sz = 0;
-  for (int i = 0; i < N; i++) {
-    if (a[i] != b[i]) { m.w[i >> 6] |= 1ULL << (i & 63); sz++; }
-  }
-  m.size = (u16)sz;
-  ua_add(m);
-}
-
-static void mine_2digit_kempe(const u8 *g) {
-  ua_clear();
-  kempe_count = 0;
-  for (int d1 = 1; d1 <= 16; d1++) {
-    for (int d2 = d1 + 1; d2 <= 16; d2++) {
-      u8 cells[32]; int cn = 0;
-      for (int i = 0; i < N; i++) if (g[i] == d1 || g[i] == d2) cells[cn++] = (u8)i;
-      u8 vis[32];
-      for (int i = 0; i < cn; i++) vis[i] = 0;
-      for (int s = 0; s < cn; s++) {
-        if (vis[s]) continue;
-        u8 q[32]; int qh = 0, qt = 0;
-        q[qt++] = (u8)s; vis[s] = 1;
-        while (qh < qt) {
-          int cu = cells[q[qh++]];
-          int ru = cu >> 4, colu = cu & 15, bu = (ru >> 2) * 4 + (colu >> 2);
-          for (int v = 0; v < cn; v++) {
-            if (vis[v]) continue;
-            int cv = cells[v];
-            int rv = cv >> 4, colv = cv & 15, bv = (rv >> 2) * 4 + (colv >> 2);
-            if (ru == rv || colu == colv || bu == bv) { vis[v] = 1; q[qt++] = (u8)v; }
-          }
-        }
-        if (qt <= 16) {
-          Mask256 m = {{0, 0, 0, 0}, (u16)qt};
-          for (int k = 0; k < qt; k++) {
-            int c = cells[q[k]];
-            m.w[c >> 6] |= 1ULL << (c & 63);
-            if (qt <= 10) cell_ua_deg[c]++;
-          }
-          ua_add(m);
-        }
-        if (qt >= 4 && qt <= 10 && kempe_count < MAX_KEMPE) {
-          KempeComp *kc = &kempe_list[kempe_count++];
-          kc->len = (u8)qt; kc->d1 = (u8)d1; kc->d2 = (u8)d2;
-          for (int k = 0; k < qt; k++) kc->cells[k] = cells[q[k]];
-        }
-      }
+    int ok = 1;
+    for (int k = 0; k < 16; k++) {
+      int c = house_cell[32][k];
+      if (!gen_assign(st, c, perm[k]) || !gen_assign(st, 255 - c, (u8)(17 - perm[k]))) { ok = 0; break; }
     }
-  }
-}
-
-static inline Mask256 make_mask(const u8 *p) {
-  Mask256 m = {{0, 0, 0, 0}, 0};
-  int c = 0;
-  for (int i = 0; i < N; i++) if (p[i]) { m.w[i >> 6] |= 1ULL << (i & 63); c++; }
-  m.size = (u16)c;
-  return m;
-}
-
-static inline int ua_blocks(const Mask256 *pm) {
-  for (u32 i = 0; i < ua_count; i++) {
-    if (((ua_list[i].w[0] & pm->w[0]) | (ua_list[i].w[1] & pm->w[1]) |
-         (ua_list[i].w[2] & pm->w[2]) | (ua_list[i].w[3] & pm->w[3])) == 0) {
-      stat_ua_blocks++;
+    if (!ok) continue;
+    gen_nodes = 0;
+    if (sym_gen_dfs(0)) {
+      int d = 0;
+      while (gen_stack[d].solved < N) d++;
+      for (int i = 0; i < N; i++) sol[i] = gen_stack[d].val[i];
+      stat_grids++;
       return 1;
     }
   }
   return 0;
 }
 
-// ==================== PUBLISHING & ELITE POOL ====================
-static void publish(const u8 *givens, const u8 *solution, int clues) {
-  if (clues >= (int)best_clues_value) return;
-  // Always do an independent high-cap uniqueness confirmation before publishing!
-  int check = solve_fast(givens, solution, 0, 2000000, 0);
-  if (check != 1) return;
-  for (int i = 0; i < N; i++) {
-    puzzle_out[i] = givens[i];
-    solution_out[i] = solution[i];
-    seed_best[i] = solution[i];
+static int min_sym180(u8 *puz, int cur_c) {
+  u8 ord[128]; int nc = 0;
+  for (int i = 0; i < 128; i++) if (puz[i]) ord[nc++] = (u8)i;
+  for (int i = nc - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = ord[i]; ord[i] = ord[j]; ord[j] = t;
   }
-  seed_have_best = 1;
-  best_clues_value = (u32)clues;
-  int elapsed = (int)(host_now_ms() - search_start_ms);
-  if (elapsed < 0) elapsed = 0;
-  host_breakthrough(clues, elapsed);
+  for (int k = 0; k < nc && !should_stop(); k++) {
+    int c = ord[k]; u8 v1 = puz[c], v2 = puz[255 - c];
+    puz[c] = 0; puz[255 - c] = 0;
+    if (solve_logic(puz, 2, 0) == 1) cur_c -= 2;
+    else { puz[c] = v1; puz[255 - c] = v2; }
+  }
+  return cur_c;
+}
+
+// Fast 180-deg symmetric warm-start: digs symmetrically + 18 symmetric {-1 pair, +1 pair} steps,
+// then breaks symmetry via minimize_logic!
+static int dig_sym180_warmstart(u8 *puz, u8 *sol) {
+  for (int i = 0; i < N; i++) puz[i] = sol[i];
+  int c = min_sym180(puz, N);
+  LogicState sb, tmp;
+  for (int step = 0; step < 18 && !should_stop(); step++) {
+    u8 cl[128]; int nc = 0;
+    for (int i = 0; i < 128; i++) if (puz[i]) cl[nc++] = (u8)i;
+    for (int i = nc - 1; i > 0; i--) {
+      int j = (int)rng_bounded((u32)(i + 1));
+      u8 t = cl[i]; cl[i] = cl[j]; cl[j] = t;
+    }
+    for (int t = 0; t < nc && t < 6 && !should_stop(); t++) {
+      int c1 = cl[t]; u8 v1 = puz[c1], v2 = puz[255 - c1];
+      puz[c1] = 0; puz[255 - c1] = 0;
+      int r = solve_logic(puz, 2, &sb);
+      if (r == 1) { c = min_sym180(puz, c - 2); break; }
+      if (r == 0) {
+        u8 vd[128], vv[128]; int nv = 0;
+        for (int i = 0; i < 128 && nv < 128; i++) {
+          if (sb.val[i]) continue;
+          u16 cm = sb.cand[i];
+          u16 tm = (u16)(cm & (u16)(1u << (sol[i] - 1)));
+          if (pop16(cm) <= 3) tm = cm;
+          while (tm && nv < 128) {
+            int bit = ctz16(tm); tm &= (u16)(tm - 1); u8 v = (u8)(bit + 1);
+            if (i == c1 && v == v1) continue;
+            tmp = sb; tmp.l0_solved = 0; tmp.l1_solved = 0;
+            if (logic_assign(&tmp, i, v) && logic_assign(&tmp, 255 - i, (u8)(17 - v)) && propagate_logic(&tmp, 2) == 1) {
+              vd[nv] = (u8)i; vv[nv] = v; nv++;
+            }
+          }
+        }
+        if (nv > 0) {
+          int pick = (int)rng_bounded((u32)nv);
+          int d = vd[pick]; u8 v = vv[pick];
+          puz[d] = v; puz[255 - d] = (u8)(17 - v);
+          if (v != sol[d]) { solve_logic(puz, 2, &tmp); for (int q = 0; q < N; q++) sol[q] = tmp.val[q]; }
+          c = min_sym180(puz, c);
+          break;
+        }
+      }
+      puz[c1] = v1; puz[255 - c1] = v2;
+    }
+  }
+  return minimize_logic(puz, c, 2);
+}
+
+static int fill_random_screened(u8 *sol, int samples) {
+  u8 best_g[N], cur[N];
+  int best_u = 999999, have = 0;
+  for (int s = 0; s < samples && !should_stop(); s++) {
+    if (!fill_random_one(cur)) continue;
+    int u = count_ua4(cur);
+    if (!have || u < best_u) {
+      best_u = u; have = 1;
+      for (int i = 0; i < N; i++) best_g[i] = cur[i];
+    }
+  }
+  if (!have) return 0;
+  for (int i = 0; i < N; i++) sol[i] = best_g[i];
+  return 1;
+}
+
+static void mine_2digit_kempe(const u8 *sol) {
+  kempe_count = 0;
+  u8 pos_d[17][16];
+  u8 pos_cnt[17];
+  for (int d = 1; d <= 16; d++) pos_cnt[d] = 0;
+  for (int i = 0; i < N; i++) { u8 d = sol[i]; pos_d[d][pos_cnt[d]++] = (u8)i; }
+
+  for (int d1 = 1; d1 <= 16 && kempe_count < MAX_KEMPE; d1++) {
+    for (int d2 = d1 + 1; d2 <= 16 && kempe_count < MAX_KEMPE; d2++) {
+      u8 nodes[32];
+      for (int k = 0; k < 16; k++) { nodes[k] = pos_d[d1][k]; nodes[16 + k] = pos_d[d2][k]; }
+      u32 vis = 0;
+      for (int s = 0; s < 32 && kempe_count < MAX_KEMPE; s++) {
+        if (vis & (1u << s)) continue;
+        u8 q[32]; int qh = 0, qt = 0;
+        q[qt++] = (u8)s; vis |= (1u << s);
+        while (qh < qt) {
+          int u = q[qh++];
+          int cu = nodes[u];
+          int ru = cu / 16, colu = cu % 16, bu = (ru / 4) * 4 + (colu / 4);
+          int base = (u < 16) ? 16 : 0;
+          for (int j = 0; j < 16; j++) {
+            int v = base + j;
+            if (vis & (1u << v)) continue;
+            int cv = nodes[v];
+            int rv = cv / 16, colv = cv % 16, bv = (rv / 4) * 4 + (colv / 4);
+            if (rv == ru || colv == colu || bv == bu) { vis |= (1u << v); q[qt++] = (u8)v; }
+          }
+        }
+        if (qt >= 4 && qt <= 10) {
+          KempeComp *kc = &kempe_list[kempe_count++];
+          kc->len = (u8)qt; kc->d1 = (u8)d1; kc->d2 = (u8)d2;
+          for (int k = 0; k < qt; k++) kc->cells[k] = nodes[q[k]];
+        }
+      }
+    }
+  }
+}
+
+// ============================================================
+// Publish & Elite Pool (thread-safe in NATIVE_CLI, direct in WASM)
+// ============================================================
+static void publish(const u8 *puz, const u8 *sol, int clues) {
+  if (clues <= 0 || clues >= 256) return;
+  if ((u32)clues < local_best_clues) local_best_clues = (u32)clues;
+#ifndef __wasm__
+  pthread_mutex_lock(&g_pub_mtx);
+#endif
+  if ((u32)clues < best_clues_value) {
+    best_clues_value = (u32)clues;
+    for (int i = 0; i < N; i++) { puzzle_out[i] = puz[i]; solution_out[i] = sol[i]; }
+    int elapsed = (int)(host_now_ms() - search_start_ms);
+    if (elapsed < 0) elapsed = 0;
+    host_breakthrough(clues, elapsed);
+  }
+#ifndef __wasm__
+  pthread_mutex_unlock(&g_pub_mtx);
+#endif
+}
+
+static int puz_hamming(const u8 *a, const u8 *b) {
+  int d = 0;
+  for (int i = 0; i < N; i++) if (a[i] != b[i]) d++;
+  return d;
 }
 
 static void elite_add(const u8 *sol, const u8 *puz, int clues) {
-  // Check duplicate puzzle
+  publish(puz, sol, clues);
   for (int i = 0; i < elite_count; i++) {
-    if (elite_pool[i].clues == clues) {
-      int same = 1;
-      for (int k = 0; k < N; k++) if (elite_pool[i].puz[k] != puz[k]) { same = 0; break; }
-      if (same) return;
+    if (puz_hamming(elite_pool[i].puz, puz) < 10) {
+      if (clues < elite_pool[i].clues) {
+        for (int k = 0; k < N; k++) { elite_pool[i].sol[k] = sol[k]; elite_pool[i].puz[k] = puz[k]; }
+        elite_pool[i].clues = clues;
+      }
+      return;
     }
   }
+  int slot = -1;
   if (elite_count < ELITE_CAP) {
-    EliteEntry *e = &elite_pool[elite_count++];
-    for (int k = 0; k < N; k++) { e->sol[k] = sol[k]; e->puz[k] = puz[k]; }
-    e->clues = clues;
-    return;
-  }
-  int worst = 0;
-  for (int i = 1; i < elite_count; i++) if (elite_pool[i].clues > elite_pool[worst].clues) worst = i;
-  if (clues <= elite_pool[worst].clues) {
-    EliteEntry *e = &elite_pool[worst];
-    for (int k = 0; k < N; k++) { e->sol[k] = sol[k]; e->puz[k] = puz[k]; }
-    e->clues = clues;
-  }
-}
-
-// Adaptive node cap: fast at high clues, generous at low clues!
-static inline int node_cap_for(int clues) {
-  if (clues >= 90) return 1000;
-  if (clues >= 82) return 2000;
-  if (clues >= 76) return 4500;
-  if (clues >= 71) return 12000;
-  if (clues >= 66) return 35000;
-  return 100000;
-}
-
-// ==================== PRUNING & BIASED INITIAL DIG ====================
-// If old_mask != NULL, test cells IN old_mask FIRST (forces basin escape after LNS repair!).
-static int minimize_puzzle_biased(u8 *puz, const u8 *sol, int cur_clues, const u8 *old_puz) {
-  Mask256 pm = make_mask(puz);
-  u8 order[N];
-  int cn = 0;
-  if (old_puz) {
-    u8 old_c[N], new_c[N];
-    int on = 0, nn = 0;
-    for (int i = 0; i < N; i++) {
-      if (!puz[i]) continue;
-      if (old_puz[i]) old_c[on++] = (u8)i;
-      else new_c[nn++] = (u8)i;
-    }
-    shuffle_u8(old_c, on);
-    shuffle_u8(new_c, nn);
-    for (int i = 0; i < on; i++) order[cn++] = old_c[i];
-    for (int i = 0; i < nn; i++) order[cn++] = new_c[i];
+    slot = elite_count++;
   } else {
-    for (int i = 0; i < N; i++) if (puz[i]) order[cn++] = (u8)i;
-    shuffle_u8(order, cn);
+    int worst = 0;
+    for (int i = 1; i < ELITE_CAP; i++) if (elite_pool[i].clues > elite_pool[worst].clues) worst = i;
+    if (clues <= elite_pool[worst].clues) slot = worst;
   }
-  u8 alt[N];
-  for (int k = 0; k < cn; k++) {
-    if (should_stop()) return cur_clues;
-    int c = order[k];
-    if (!puz[c]) continue;
-    u8 saved = puz[c];
-    puz[c] = 0;
-    pm.w[c >> 6] &= ~(1ULL << (c & 63));
-    if (ua_blocks(&pm)) {
-      puz[c] = saved;
-      pm.w[c >> 6] |= 1ULL << (c & 63);
-      continue;
-    }
-    int r = solve_fast(puz, sol, alt, node_cap_for(cur_clues - 1), 0);
-    if (r == 1) {
-      cur_clues--;
-      if (cur_clues < (int)best_clues_value) publish(puz, sol, cur_clues);
-    } else {
-      if (r == 2) ua_add_diff(sol, alt);
-      puz[c] = saved;
-      pm.w[c >> 6] |= 1ULL << (c & 63);
-    }
+  if (slot >= 0) {
+    for (int i = 0; i < N; i++) { elite_pool[slot].sol[i] = sol[i]; elite_pool[slot].puz[i] = puz[i]; }
+    elite_pool[slot].clues = clues;
   }
-  return cur_clues;
-}
-
-static int minimize_puzzle(u8 *puz, const u8 *sol, int cur_clues) {
-  return minimize_puzzle_biased(puz, sol, cur_clues, 0);
-}
-
-static int dig_initial(u8 *puz, const u8 *sol, int drop_digit) {
-  for (int i = 0; i < N; i++) puz[i] = sol[i];
-  int clues = N;
-  if (drop_digit >= 1 && drop_digit <= 16) {
-    for (int i = 0; i < N; i++) {
-      if (puz[i] == (u8)drop_digit) { puz[i] = 0; clues--; }
-    }
-  }
-  u8 order[N]; int cn = 0;
-  for (int i = 0; i < N; i++) if (puz[i]) order[cn++] = (u8)i;
-  shuffle_u8(order, cn);
-  u8 ordered[N]; int on = 0;
-  for (int i = 0; i < cn; i++) if (cell_ua_deg[order[i]] == 0) ordered[on++] = order[i];
-  for (int i = 0; i < cn; i++) if (cell_ua_deg[order[i]] == 1) ordered[on++] = order[i];
-  for (int i = 0; i < cn; i++) if (cell_ua_deg[order[i]] >= 2) ordered[on++] = order[i];
-
-  Mask256 pm = make_mask(puz);
-  u8 alt[N];
-  int k = 0;
-  // Fast batch-remove 6 cells at a time while clues > 125
-  while (k + 6 <= on && clues > 125) {
-    if (should_stop()) return clues;
-    u8 sv[6];
-    for (int j = 0; j < 6; j++) { int c = ordered[k + j]; sv[j] = puz[c]; puz[c] = 0; pm.w[c >> 6] &= ~(1ULL << (c & 63)); }
-    if (!ua_blocks(&pm) && solve_fast(puz, sol, 0, 500, 0) == 1) {
-      clues -= 6;
-      k += 6;
-    } else {
-      for (int j = 0; j < 6; j++) { int c = ordered[k + j]; puz[c] = sv[j]; pm.w[c >> 6] |= 1ULL << (c & 63); }
-      break;
-    }
-  }
-  for (; k < on; k++) {
-    if (should_stop()) return clues;
-    int c = ordered[k];
-    u8 saved = puz[c];
-    puz[c] = 0;
-    pm.w[c >> 6] &= ~(1ULL << (c & 63));
-    if (ua_blocks(&pm)) {
-      puz[c] = saved;
-      pm.w[c >> 6] |= 1ULL << (c & 63);
-      continue;
-    }
-    int r = solve_fast(puz, sol, alt, node_cap_for(clues - 1), 0);
-    if (r == 1) {
-      clues--;
-    } else {
-      if (r == 2) ua_add_diff(sol, alt);
-      puz[c] = saved;
-      pm.w[c >> 6] |= 1ULL << (c & 63);
-    }
-  }
-  clues = minimize_puzzle(puz, sol, clues);
-  if (clues < (int)best_clues_value) publish(puz, sol, clues);
-  return clues;
-}
-
-// ==================== LARGE-NEIGHBORHOOD DESTROY & OVER-REPAIR + OLD-FIRST PRUNE ====================
-static int lns_step(u8 *cur, const u8 *sol, int cur_clues, int k_destroy, int allow_sideways, int allow_up) {
-  stat_lns_tries++;
-  u8 work[N];
-  for (int i = 0; i < N; i++) work[i] = cur[i];
-
-  int mode = (int)rng_bounded(4);
-  u8 cidx[N]; int cn = 0;
-  for (int i = 0; i < N; i++) if (work[i]) cidx[cn++] = (u8)i;
-  if (k_destroy >= cn - 20) k_destroy = cn / 3;
-  if (k_destroy < 3) k_destroy = 3;
-  int removed = 0;
-
-  if (mode <= 1) {
-    shuffle_u8(cidx, cn);
-    for (int i = 0; i < k_destroy; i++) { work[cidx[i]] = 0; removed++; }
-  } else if (mode == 2) {
-    int kind = (int)rng_bounded(3);
-    u8 region[N]; int rn = 0;
-    if (kind == 0) {
-      int band = (int)rng_bounded(4);
-      for (int i = 0; i < cn; i++) if ((cidx[i] >> 6) == band) region[rn++] = cidx[i];
-    } else if (kind == 1) {
-      int stack = (int)rng_bounded(4);
-      for (int i = 0; i < cn; i++) if (((cidx[i] & 15) >> 2) == stack) region[rn++] = cidx[i];
-    } else {
-      int b1 = (int)rng_bounded(16), b2 = (int)rng_bounded(16);
-      for (int i = 0; i < cn; i++) {
-        int b = ((cidx[i] >> 6) * 4) + ((cidx[i] & 15) >> 2);
-        if (b == b1 || b == b2) region[rn++] = cidx[i];
+#ifndef __wasm__
+  // Also share top elites across threads!
+  if (clues <= (int)best_clues_value + 3) {
+    pthread_mutex_lock(&g_pub_mtx);
+    int dup = 0;
+    for (int i = 0; i < g_shared_elite_count; i++) {
+      if (puz_hamming(g_shared_elite[i].puz, puz) < 10) {
+        if (clues < g_shared_elite[i].clues) {
+          for (int k = 0; k < N; k++) { g_shared_elite[i].sol[k] = sol[k]; g_shared_elite[i].puz[k] = puz[k]; }
+          g_shared_elite[i].clues = clues;
+        }
+        dup = 1; break;
       }
     }
-    shuffle_u8(region, rn);
-    for (int i = 0; i < rn && removed < k_destroy; i++) { work[region[i]] = 0; removed++; }
-    shuffle_u8(cidx, cn);
-    for (int i = 0; i < cn && removed < k_destroy; i++) {
-      if (work[cidx[i]]) { work[cidx[i]] = 0; removed++; }
+    if (!dup) {
+      int gs = -1;
+      if (g_shared_elite_count < ELITE_CAP) gs = g_shared_elite_count++;
+      else {
+        int w = 0;
+        for (int i = 1; i < ELITE_CAP; i++) if (g_shared_elite[i].clues > g_shared_elite[w].clues) w = i;
+        if (clues <= g_shared_elite[w].clues) gs = w;
+      }
+      if (gs >= 0) {
+        for (int i = 0; i < N; i++) { g_shared_elite[gs].sol[i] = sol[i]; g_shared_elite[gs].puz[i] = puz[i]; }
+        g_shared_elite[gs].clues = clues;
+      }
     }
-  } else {
-    int dcnt[17];
-    for (int d = 0; d <= 16; d++) dcnt[d] = 0;
-    for (int i = 0; i < cn; i++) dcnt[work[cidx[i]]]++;
-    int target_d = 1 + (int)rng_bounded(16);
-    for (int t = 0; t < 4; t++) {
-      int cand_d = 1 + (int)rng_bounded(16);
-      if (dcnt[cand_d] > 0 && (dcnt[target_d] == 0 || dcnt[cand_d] < dcnt[target_d])) target_d = cand_d;
+    pthread_mutex_unlock(&g_pub_mtx);
+  }
+#endif
+}
+
+// ============================================================
+// Logic-Basin Search Operators (v3d)
+// ============================================================
+
+// Fast local redundancy check: tests clues sharing a house or digit with newly added cell d.
+static int find_local_redundant(u8 *puz, int d, u8 vd, int level) {
+  int r = d / 16, col = d % 16, b = (r / 4) * 4 + (col / 4);
+  u8 cand[N];
+  int nc = 0;
+  for (int i = 0; i < N; i++) {
+    if (!puz[i] || i == d) continue;
+    int ri = i / 16, ci = i % 16, bi = (ri / 4) * 4 + (ci / 4);
+    if (ri == r || ci == col || bi == b || puz[i] == vd) cand[nc++] = (u8)i;
+  }
+  for (int k = 0; k < nc && !should_stop(); k++) {
+    int idx = cand[k];
+    u8 save = puz[idx];
+    puz[idx] = 0;
+    int rr = (level == 2) ? solve_logic_gated(puz, 1, 0) : solve_logic(puz, level, 0);
+    if (rr == 1) {
+      puz[idx] = save;
+      return idx;
     }
-    for (int i = 0; i < cn && removed < k_destroy; i++) {
-      if (work[cidx[i]] == (u8)target_d) { work[cidx[i]] = 0; removed++; }
+    puz[idx] = save;
+  }
+  return -1;
+}
+
+static int minimize_logic(u8 *puz, int cur_c, int level) {
+  u8 order[N];
+  int nc = 0;
+  for (int i = 0; i < N; i++) if (puz[i]) order[nc++] = (u8)i;
+  for (int i = nc - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = order[i]; order[i] = order[j]; order[j] = t;
+  }
+  int c = cur_c;
+  int use_l3 = (cur_c <= 72) ? 2 : ((cur_c <= 75) ? 1 : 0);
+  for (int k = 0; k < nc && !should_stop(); k++) {
+    int idx = order[k];
+    u8 save = puz[idx];
+    puz[idx] = 0;
+    int rr = (level == 2) ? solve_logic_gated(puz, use_l3, 0) : solve_logic(puz, level, 0);
+    if (rr == 1) c--;
+    else puz[idx] = save;
+  }
+  return c;
+}
+
+static int minimize_biased(u8 *puz, const u8 *is_new, int cur_c, int level) {
+  u8 old_cl[N], new_cl[N];
+  int no = 0, nn = 0;
+  for (int i = 0; i < N; i++) {
+    if (!puz[i]) continue;
+    if (is_new[i]) new_cl[nn++] = (u8)i;
+    else old_cl[no++] = (u8)i;
+  }
+  for (int i = no - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = old_cl[i]; old_cl[i] = old_cl[j]; old_cl[j] = t;
+  }
+  for (int i = nn - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = new_cl[i]; new_cl[i] = new_cl[j]; new_cl[j] = t;
+  }
+  int c = cur_c;
+  int use_l3 = (cur_c <= 72) ? 2 : ((cur_c <= 76) ? 1 : 0);
+  for (int k = 0; k < no && !should_stop(); k++) {
+    int idx = old_cl[k];
+    u8 save = puz[idx];
+    puz[idx] = 0;
+    int rr = (level == 2) ? solve_logic_gated(puz, use_l3, 0) : solve_logic(puz, level, 0);
+    if (rr == 1) c--;
+    else puz[idx] = save;
+  }
+  for (int k = 0; k < nn && !should_stop(); k++) {
+    int idx = new_cl[k];
+    u8 save = puz[idx];
+    puz[idx] = 0;
+    int rr = (level == 2) ? solve_logic_gated(puz, use_l3, 0) : solve_logic(puz, level, 0);
+    if (rr == 1) c--;
+    else puz[idx] = save;
+  }
+  return c;
+}
+
+static int dig_initial_logic(u8 *puz, const u8 *sol, int drop_digit, int level) {
+  for (int i = 0; i < N; i++) puz[i] = (sol[i] == drop_digit) ? 0 : sol[i];
+  if (solve_logic(puz, level, 0) != 1) {
+    for (int i = 0; i < N; i++) puz[i] = sol[i];
+  }
+  u8 dp[16];
+  for (int d = 0; d < 16; d++) dp[d] = (u8)(d + 1);
+  for (int i = 15; i > 0; i--) { int j = (int)rng_bounded((u32)(i + 1)); u8 t = dp[i]; dp[i] = dp[j]; dp[j] = t; }
+  int c = clue_total(puz);
+  for (int di = 0; di < 16 && !should_stop(); di++) {
+    u8 d = dp[di];
+    u8 cs[16]; int ncs = 0;
+    for (int i = 0; i < N; i++) if (puz[i] == d) cs[ncs++] = (u8)i;
+    for (int i = ncs - 1; i > 0; i--) { int j = (int)rng_bounded((u32)(i + 1)); u8 t = cs[i]; cs[i] = cs[j]; cs[j] = t; }
+    for (int k = 0; k < ncs && !should_stop(); k++) {
+      int idx = cs[k]; puz[idx] = 0;
+      if (solve_logic(puz, level, 0) == 1) c--;
+      else puz[idx] = d;
     }
-    shuffle_u8(cidx, cn);
-    for (int i = 0; i < cn && removed < k_destroy; i++) {
-      if (work[cidx[i]]) { work[cidx[i]] = 0; removed++; }
+  }
+  return c;
+}
+
+static int construct_bottom_up(u8 *puz, const u8 *sol, int drop_digit, int level) {
+  for (int i = 0; i < N; i++) puz[i] = 0;
+  LogicState st, tmp;
+  for (int i = 0; i < N; i++) { st.cand[i] = ALL; st.val[i] = 0; }
+  st.dirty_hs = 0; st.dirty_lc = 0; st.dirty_pair = 0; st.dirty_trip = 0; st.solved = 0; st.l0_solved = 0; st.l1_solved = 0;
+  int added = 0;
+  while (st.solved < N && added < 140 && !should_stop()) {
+    u8 uns[N]; int nu = 0;
+    for (int i = 0; i < N; i++) {
+      if (!st.val[i] && sol[i] != drop_digit) uns[nu++] = (u8)i;
+    }
+    if (nu == 0) {
+      for (int i = 0; i < N; i++) if (!st.val[i]) uns[nu++] = (u8)i;
+    }
+    int samp = (nu <= 28) ? nu : 28;
+    for (int i = 0; i < samp; i++) {
+      int j = i + (int)rng_bounded((u32)(nu - i));
+      u8 t = uns[i]; uns[i] = uns[j]; uns[j] = t;
+    }
+    int best_d = -1, best_sc = -1;
+    LogicState best_st;
+    for (int i = 0; i < samp; i++) {
+      int d = uns[i];
+      int rr = resume_logic(&st, d, sol[d], level, &tmp);
+      if (rr == 1) { best_d = d; best_st = tmp; break; }
+      if (rr == 0) {
+        int sc = (int)tmp.solved * 8 + (int)(rng_next() & 7u);
+        if (sc > best_sc) { best_sc = sc; best_d = d; best_st = tmp; }
+      }
+    }
+    if (best_d < 0) break;
+    puz[best_d] = sol[best_d];
+    st = best_st;
+    added++;
+  }
+  if (st.solved != N) return dig_initial_logic(puz, sol, drop_digit, level);
+  return minimize_logic(puz, added, level);
+}
+
+// Op 1: Supercharged Joint-(P,S) {-1, +1} with Deep Redundancy Sweep + Sparsity Bias!
+// Tests up to 10 valid (d, v) replacements for immediate redundancy (100x faster {-2,+1}!).
+static int logic_1out1in(u8 *puz, u8 *sol, int cur_c, int level, int max_tries) {
+  u8 cl[N];
+  int nc = 0;
+  int dcnt[17], hcnt[HOUSES];
+  for (int d = 0; d <= 16; d++) dcnt[d] = 0;
+  for (int h = 0; h < HOUSES; h++) hcnt[h] = 0;
+  for (int i = 0; i < N; i++) {
+    if (puz[i]) {
+      cl[nc++] = (u8)i;
+      dcnt[puz[i]]++;
+      hcnt[cell_houses[i][0]]++;
+      hcnt[cell_houses[i][1]]++;
+      hcnt[cell_houses[i][2]]++;
+    }
+  }
+  for (int i = nc - 1; i > 0; i--) {
+    int j = (int)rng_bounded((u32)(i + 1));
+    u8 t = cl[i]; cl[i] = cl[j]; cl[j] = t;
+  }
+  if (rng_next() & 1u) {
+    int front = 0;
+    for (int i = 0; i < nc; i++) {
+      int c = cl[i];
+      if (dcnt[puz[c]] == 1 || dcnt[puz[c]] >= 6 || hcnt[cell_houses[c][0]] >= 6 || hcnt[cell_houses[c][1]] >= 6 || hcnt[cell_houses[c][2]] >= 6) {
+        u8 t = cl[front]; cl[front] = cl[i]; cl[i] = t; front++;
+      }
     }
   }
 
-  int w_clues = cur_clues - removed;
-  // CRITICAL: Allow over-repairing up to cur_clues + 18, THEN prune OLD clues first!
-  int repair_limit = cur_clues + 12;
-  if (repair_limit > 140) repair_limit = 140;
-  Mask256 wm = make_mask(work);
+  LogicState st_base, tmp;
+  for (int t = 0; t < nc && t < max_tries && !should_stop(); t++) {
+    int c1 = cl[t];
+    if (tabu_clock - tabu_stamp[c1] < 10 && (rng_next() & 3u) != 0u) continue;
+    u8 v1 = puz[c1];
+    puz[c1] = 0;
+    int r = (level == 2 && cur_c <= 72) ? solve_logic_gated(puz, 2, &st_base) : solve_logic(puz, level, &st_base);
+    if (r == 1) {
+      stat_imp_11++;
+      int nc2 = minimize_logic(puz, cur_c - 1, level);
+      publish(puz, sol, nc2);
+      return nc2;
+    }
+    if (r == 0) {
+      u8 valid_d[512];
+      u8 valid_v[512];
+      u16 valid_hr[512];
+      int nv = 0;
+      int use_l3 = (cur_c <= 72) ? 2 : ((level >= 3 || cur_c <= 75) ? 1 : 0);
+      for (int i = 0; i < N && nv < 512; i++) {
+        if (st_base.val[i]) continue;
+        u16 cm = st_base.cand[i];
+        int pc = pop16(cm);
+        // Always test sol[i] if valid; test alternative values v != sol[i] ONLY on tight cells (pc <= 4) when !seed_mode!
+        u16 try_mask = (u16)(cm & (u16)(1u << (sol[i] - 1)));
+        if (!seed_mode && pc <= ((cur_c <= 71) ? 5 : 4)) try_mask = cm;
+        while (try_mask && nv < 512) {
+          int bit = ctz16(try_mask);
+          try_mask &= (u16)(try_mask - 1);
+          u8 v = (u8)(bit + 1);
+          if (i == c1 && v == v1) continue;
+          if (resume_logic_gated(&st_base, i, v, use_l3, &tmp) == 1) {
+            valid_d[nv] = (u8)i;
+            valid_v[nv] = v;
+            valid_hr[nv] = (u16)(tmp.l0_solved + tmp.l1_solved);
+            nv++;
+          }
+        }
+      }
+      if (nv > 0) {
+        // Score valid replacements using ZERO-COST HEADROOM GRADIENT + tabu + sparsity + grid morph!
+        int sc_arr[512];
+        int pick_idx = -1, best_sc = -999999;
+        for (int k = 0; k < nv; k++) {
+          int d = valid_d[k];
+          u8 v = valid_v[k];
+          int warm = (cur_c <= 72 && ((tabu_clock >> 4) & 1u)) ? 1 : 0;
+          int sc = warm ? ((int)(valid_hr[k] >> 3) + (int)(rng_next() & 127u)) : ((int)valid_hr[k] + (int)(rng_next() & 63u));
+          if (tabu_clock - tabu_stamp[d] < 24) sc -= 220;
+          if (dcnt[v] == 0) sc -= 90;
+          else if (dcnt[v] == 1) sc -= 35;
+          else if (dcnt[v] >= 6) sc -= 45;
+          int minh = hcnt[cell_houses[d][0]];
+          if (hcnt[cell_houses[d][1]] < minh) minh = hcnt[cell_houses[d][1]];
+          if (hcnt[cell_houses[d][2]] < minh) minh = hcnt[cell_houses[d][2]];
+          int maxh = hcnt[cell_houses[d][0]];
+          if (hcnt[cell_houses[d][1]] > maxh) maxh = hcnt[cell_houses[d][1]];
+          if (hcnt[cell_houses[d][2]] > maxh) maxh = hcnt[cell_houses[d][2]];
+          if (minh == 0) sc -= 40;
+          if (maxh >= 6) sc -= 35;
+          if (!seed_mode && v != sol[d]) sc += 32;
+          sc_arr[k] = sc;
+          if (sc > best_sc) { best_sc = sc; pick_idx = k; }
+        }
+        int check_n = (nv <= 12) ? nv : 12;
+        u8 used_k[512];
+        for (int k = 0; k < nv; k++) used_k[k] = 0;
+        for (int k = 0; k < check_n && !should_stop(); k++) {
+          int idx = (k == 0) ? pick_idx : -1;
+          if (idx < 0) {
+            int bs = -999999;
+            for (int j = 0; j < nv; j++) if (!used_k[j] && sc_arr[j] > bs) { bs = sc_arr[j]; idx = j; }
+          }
+          if (idx < 0) break;
+          used_k[idx] = 1;
+          int d = valid_d[idx];
+          u8 v = valid_v[idx];
+          puz[d] = v;
+          int nc2 = cur_c;
+          if (k == 0) {
+            nc2 = minimize_logic(puz, cur_c, level);
+          } else {
+            int red = find_local_redundant(puz, d, v, level);
+            if (red >= 0) {
+              puz[red] = 0;
+              nc2 = minimize_logic(puz, cur_c - 1, level);
+            }
+          }
+          if (nc2 < cur_c) {
+            if (v != sol[d]) {
+              solve_logic_gated(puz, (cur_c <= 72) ? 2 : 1, &tmp);
+              for (int q = 0; q < N; q++) sol[q] = tmp.val[q];
+              mine_2digit_kempe(sol);
+              stat_morphs++;
+            }
+            tabu_stamp[c1] = ++tabu_clock;
+            tabu_stamp[d] = tabu_clock;
+            stat_imp_11++;
+            publish(puz, sol, nc2);
+            return nc2;
+          }
+          puz[d] = 0;
+        }
+        int d = valid_d[pick_idx];
+        u8 v = valid_v[pick_idx];
+        puz[d] = v;
+        if (v != sol[d]) {
+          resume_logic_gated(&st_base, d, v, use_l3, &tmp);
+          for (int q = 0; q < N; q++) sol[q] = tmp.val[q];
+          mine_2digit_kempe(sol);
+          stat_morphs++;
+        }
+        tabu_stamp[c1] = ++tabu_clock;
+        tabu_stamp[d] = tabu_clock;
+        stat_side_11++;
+        return cur_c;
+      }
+    }
+    tabu_stamp[c1] = ++tabu_clock;
+    puz[c1] = v1;
+  }
+  return cur_c;
+}
 
-  // Phase 1: Greedily hit all uncovered small UAs (preferring NEW cells not in cur!)
-  while (w_clues < repair_limit) {
-    u16 score[N];
-    int uncov = 0;
-    for (int i = 0; i < N; i++) score[i] = 0;
-    for (u32 u = 0; u < ua_count; u++) {
-      if (((ua_list[u].w[0] & wm.w[0]) | (ua_list[u].w[1] & wm.w[1]) |
-           (ua_list[u].w[2] & wm.w[2]) | (ua_list[u].w[3] & wm.w[3])) == 0) {
-        uncov++;
-        for (int w = 0; w < 4; w++) {
-          u64 bits = ua_list[u].w[w] & ~wm.w[w];
-          while (bits) {
-            int b = ctz64(bits); bits &= bits - 1;
-            score[w * 64 + b]++;
+
+static int op_exact_21(u8 *puz, u8 *sol, int cur_c, int level) {
+  for (int d = 0; d < N; d++)
+    for (int v = 0; v <= 16; v++) R_cnt[d][v] = 0;
+  u8 cl[N]; int nc = 0;
+  for (int i = 0; i < N; i++) if (puz[i]) cl[nc++] = (u8)i;
+  int gate = (cur_c <= 72) ? 2 : 1;
+  LogicState st_c, tmp;
+  for (int ci = 0; ci < nc && !should_stop(); ci++) {
+    int c = cl[ci]; u8 vc = puz[c]; puz[c] = 0;
+    int r = solve_logic_gated(puz, gate, &st_c);
+    if (r == 1) {
+      int nc2 = minimize_logic(puz, cur_c - 1, level);
+      solve_logic_gated(puz, gate, &tmp);
+      for (int q = 0; q < N; q++) sol[q] = tmp.val[q];
+      mine_2digit_kempe(sol);
+      stat_imp_21++;
+      publish(puz, sol, nc2);
+      return nc2;
+    }
+    if (r == 0) {
+      for (int d = 0; d < N; d++) {
+        if (st_c.val[d]) continue;
+        u16 cm = st_c.cand[d];
+        u16 try_m = (u16)(cm & (u16)(1u << (sol[d] - 1)));
+        if (!seed_mode && pop16(cm) <= 4) try_m = cm;
+        while (try_m) {
+          int bit = ctz16(try_m); try_m &= (u16)(try_m - 1);
+          u8 v = (u8)(bit + 1);
+          if (d == c && v == vc) continue;
+          if (resume_logic_gated(&st_c, d, v, gate, &tmp) == 1) {
+            if (R_cnt[d][v] < 12) R_list[d][v][R_cnt[d][v]++] = (u8)c;
           }
         }
       }
     }
-    if (uncov == 0) break;
-    int best_c = -1, best_sc = 0, ties = 0;
-    for (int i = 0; i < N; i++) {
-      if (!score[i]) continue;
-      int sc = (int)score[i] * 4 + (cur[i] ? 0 : 2);
-      if (sc > best_sc) { best_sc = sc; best_c = i; ties = 1; }
-      else if (sc == best_sc) { ties++; if (rng_bounded((u32)ties) == 0) best_c = i; }
-    }
-    if (best_c < 0) return cur_clues;
-    work[best_c] = sol[best_c];
-    wm.w[best_c >> 6] |= 1ULL << (best_c & 63);
-    w_clues++;
+    puz[c] = vc;
   }
-
-  // Phase 2: Fast solver-guided repair until unique (small 4000-node cap during repair!)
-  u8 alt[N];
-  int made_unique = 0;
-  while (w_clues <= repair_limit) {
-    if (should_stop()) return cur_clues;
-    int rcap = (w_clues >= cur_clues - 1) ? node_cap_for(w_clues) : 1500;
-    int r = solve_fast(work, sol, alt, rcap, 1);
-    if (r == 1) { made_unique = 1; break; }
-    if (r == -1) return cur_clues;
-    if (r == 0) return cur_clues;
-
-    int best_c = -1;
-    if (r == 2) {
-      ua_add_diff(sol, alt);
-      u8 alt2[N];
-      u64 d1[4] = {0,0,0,0}, d2[4] = {0,0,0,0};
-      for (int i = 0; i < N; i++) if (!work[i] && sol[i] != alt[i]) d1[i >> 6] |= 1ULL << (i & 63);
-      int r2 = solve_fast(work, sol, alt2, rcap, 1);
-      if (r2 == 2) {
-        ua_add_diff(sol, alt2);
-        for (int i = 0; i < N; i++) if (!work[i] && sol[i] != alt2[i]) d2[i >> 6] |= 1ULL << (i & 63);
-        u64 both[4] = { d1[0]&d2[0], d1[1]&d2[1], d1[2]&d2[2], d1[3]&d2[3] };
-        if (both[0]|both[1]|both[2]|both[3]) { for (int w=0;w<4;w++) d1[w] = both[w]; }
-      }
-      int best_sc = -999999, ties = 0;
-      for (int w = 0; w < 4; w++) {
-        u64 bits = d1[w];
-        while (bits) {
-          int b = ctz64(bits); bits &= bits - 1;
-          int i = w * 64 + b;
-          int sc = (cur[i] ? 0 : 8) + (int)cell_ua_deg[i] * 2;
-          if (sc > best_sc) { best_sc = sc; best_c = i; ties = 1; }
-          else if (sc == best_sc) { ties++; if (rng_bounded((u32)ties) == 0) best_c = i; }
+  for (int d = 0; d < N && !should_stop(); d++) {
+    if (puz[d]) continue;
+    for (int v = 1; v <= 16; v++) {
+      int cnt = R_cnt[d][v];
+      if (cnt < 2) continue;
+      puz[d] = (u8)v;
+      for (int i = 0; i < cnt; i++) {
+        int c1 = R_list[d][v][i]; u8 v1 = puz[c1]; puz[c1] = 0;
+        for (int j = i + 1; j < cnt; j++) {
+          int c2 = R_list[d][v][j]; u8 v2 = puz[c2]; puz[c2] = 0;
+          if (solve_logic_gated(puz, gate, &tmp) == 1) {
+            int nc2 = minimize_logic(puz, cur_c - 1, level);
+            if (v != sol[d]) {
+              solve_logic_gated(puz, gate, &tmp);
+              for (int q = 0; q < N; q++) sol[q] = tmp.val[q];
+              mine_2digit_kempe(sol);
+              stat_morphs++;
+            }
+            tabu_stamp[c1] = ++tabu_clock;
+            tabu_stamp[c2] = tabu_clock;
+            tabu_stamp[d] = tabu_clock;
+            stat_imp_21++;
+            publish(puz, sol, nc2);
+            return nc2;
+          }
+          puz[c2] = v2;
         }
+        puz[c1] = v1;
       }
+      puz[d] = 0;
+    }
+  }
+  return cur_c;
+}
+
+// Op 2: Biased-Order Over-Repair (ADD r -> minimize OLD first!) with SA uphill escape!
+static int op_over_repair(u8 *puz, u8 *sol, int cur_c, int level, int allow_sideways, int allow_up) {
+  u8 work[N], is_new[N];
+  for (int i = 0; i < N; i++) { work[i] = puz[i]; is_new[i] = 0; }
+  int dcnt[17];
+  for (int d = 0; d <= 16; d++) dcnt[d] = 0;
+  for (int i = 0; i < N; i++) if (work[i]) dcnt[work[i]]++;
+
+  int mode = (int)rng_bounded(10);
+  int added = 0;
+  if (mode < 5) {
+    int r = 2 + (int)rng_bounded(8);
+    u8 empty[N]; int ne = 0;
+    for (int i = 0; i < N; i++) if (!work[i] && dcnt[sol[i]] > 0) empty[ne++] = (u8)i;
+    if (ne < r) { ne = 0; for (int i = 0; i < N; i++) if (!work[i]) empty[ne++] = (u8)i; }
+    for (int k = 0; k < r && ne > 0; k++) {
+      int j = (int)rng_bounded((u32)ne);
+      int c = empty[j]; empty[j] = empty[--ne];
+      work[c] = sol[c]; is_new[c] = 1; added++;
+    }
+  } else if (mode < 8) {
+    // coloin house-fill: add 3..8 empty cells in a random house
+    int h = (int)rng_bounded(HOUSES);
+    int r = 3 + (int)rng_bounded(6);
+    u8 cand[16]; int nc = 0;
+    for (int k = 0; k < 16; k++) {
+      int c = house_cell[h][k];
+      if (!work[c] && dcnt[sol[c]] > 0) cand[nc++] = (u8)c;
+    }
+    for (int k = 0; k < r && nc > 0; k++) {
+      int j = (int)rng_bounded((u32)nc);
+      int c = cand[j]; cand[j] = cand[--nc];
+      work[c] = sol[c]; is_new[c] = 1; added++;
+    }
+  } else {
+    // T_Shirakawa aligned-digit add
+    u8 d = (u8)(1 + rng_bounded(16));
+    if (dcnt[d] == 0) d = (u8)(1 + rng_bounded(16));
+    int r = 2 + (int)rng_bounded(5);
+    u8 cand[16]; int nc = 0;
+    for (int i = 0; i < N; i++) if (!work[i] && sol[i] == d) cand[nc++] = (u8)i;
+    for (int k = 0; k < r && nc > 0; k++) {
+      int j = (int)rng_bounded((u32)nc);
+      int c = cand[j]; cand[j] = cand[--nc];
+      work[c] = sol[c]; is_new[c] = 1; added++;
+    }
+  }
+
+  if (added == 0) return cur_c;
+  int nc2 = minimize_biased(work, is_new, cur_c + added, level);
+  if (nc2 < cur_c) {
+    for (int i = 0; i < N; i++) puz[i] = work[i];
+    stat_imp_over++;
+    publish(puz, sol, nc2);
+    return nc2;
+  } else if (nc2 == cur_c && allow_sideways) {
+    for (int i = 0; i < N; i++) puz[i] = work[i];
+    stat_side_over++;
+    return nc2;
+  } else if (allow_up > 0 && nc2 <= cur_c + allow_up) {
+    for (int i = 0; i < N; i++) puz[i] = work[i];
+    return nc2;
+  }
+  return cur_c;
+}
+
+
+// Op 4: Joint-(P,S) Ruin-and-Recreate LNS (destroy m clues -> max-cascade recreate with free S morphing -> biased minimize!)
+static int logic_lns_ruin(u8 *puz, u8 *sol, int cur_c, int level, int allow_sideways, int allow_up) {
+  u8 work[N], is_new[N];
+  for (int i = 0; i < N; i++) { work[i] = puz[i]; is_new[i] = 0; }
+  int mode = (int)rng_bounded(3);
+  int removed = 0;
+  if (mode == 0) {
+    // Destroy 5..12 random clues
+    int k = 5 + (int)rng_bounded(8);
+    if (k > cur_c / 4) k = cur_c / 4;
+    u8 cl[N]; int nc = 0;
+    for (int i = 0; i < N; i++) if (work[i]) cl[nc++] = (u8)i;
+    for (int i = 0; i < k && nc > 0; i++) {
+      int j = (int)rng_bounded((u32)nc);
+      work[cl[j]] = 0; cl[j] = cl[--nc]; removed++;
+    }
+  } else if (mode == 1) {
+    // Destroy all clues in 1 or 2 random houses (box/row/col) -> forces sparse/empty houses!
+    int nh = 1 + (int)rng_bounded(2);
+    for (int t = 0; t < nh; t++) {
+      int h = (int)rng_bounded(HOUSES);
+      for (int k = 0; k < 16; k++) {
+        int c = house_cell[h][k];
+        if (work[c]) { work[c] = 0; removed++; }
+      }
+    }
+  } else {
+    // Destroy all clues of 1 random digit
+    u8 d = (u8)(1 + rng_bounded(16));
+    for (int i = 0; i < N; i++) if (work[i] == d) { work[i] = 0; removed++; }
+  }
+  if (removed < 2) return cur_c;
+
+  LogicState st, tmp;
+  int r = solve_logic(work, level, &st);
+  int added = 0, max_add = removed + 3;
+  while (r == 0 && added < max_add && !should_stop()) {
+    u8 uns[N]; int nu = 0;
+    for (int i = 0; i < N; i++) if (!st.val[i]) uns[nu++] = (u8)i;
+    if (nu == 0) break;
+    int samp = (nu <= 32) ? nu : 32;
+    for (int i = 0; i < samp; i++) {
+      int j = i + (int)rng_bounded((u32)(nu - i));
+      u8 t = uns[i]; uns[i] = uns[j]; uns[j] = t;
+    }
+    int bd = -1, bsc = -1; u8 bv = 0; LogicState bst;
+    for (int i = 0; i < samp; i++) {
+      int d = uns[i];
+      u16 cm = st.cand[d];
+      if (!cm) continue;
+      u8 v = sol[d];
+      if (!(cm & (u16)(1u << (v - 1))) || (!seed_mode && (rng_next() & 1u))) {
+        int pc = pop16(cm);
+        int pick = (int)rng_bounded((u32)pc);
+        u16 cm2 = cm;
+        while (pick-- > 0) cm2 &= (u16)(cm2 - 1);
+        v = (u8)(ctz16(cm2) + 1);
+      }
+      int rr = resume_logic(&st, d, v, level, &tmp);
+      if (rr == 1) { bd = d; bv = v; bst = tmp; break; }
+      if (rr == 0) {
+        int sc = (int)tmp.solved * 8 + (int)(rng_next() & 7u);
+        if (sc > bsc) { bsc = sc; bd = d; bv = v; bst = tmp; }
+      }
+    }
+    if (bd < 0) break;
+    work[bd] = bv; is_new[bd] = 1; st = bst; added++;
+    if (st.solved == N) { r = 1; break; }
+  }
+  if (r == 1) {
+    int nc2 = minimize_biased(work, is_new, cur_c - removed + added, level);
+    if (nc2 < cur_c) {
+      for (int i = 0; i < N; i++) { puz[i] = work[i]; sol[i] = st.val[i]; }
+      mine_2digit_kempe(sol);
+      stat_imp_lns++;
+      publish(puz, sol, nc2);
+      return nc2;
+    } else if (nc2 == cur_c && allow_sideways) {
+      for (int i = 0; i < N; i++) { puz[i] = work[i]; sol[i] = st.val[i]; }
+      mine_2digit_kempe(sol);
+      stat_side_over++;
+      return nc2;
+    } else if (allow_up > 0 && nc2 <= cur_c + allow_up) {
+      for (int i = 0; i < N; i++) { puz[i] = work[i]; sol[i] = st.val[i]; }
+      mine_2digit_kempe(sol);
+      return nc2;
+    }
+  }
+  return cur_c;
+}
+
+
+// Reheat-and-Quench Basin Hopper: climbs +2..+4 clues, runs fast sideways {-1,+1} rewiring steps,
+// then quenches back down with biased old-first minimize!
+static int op_reheat_quench(u8 *puz, u8 *sol, int cur_c, int level, int reheat_k) {
+  u8 work[N], wsol[N], is_new[N];
+  for (int i = 0; i < N; i++) { work[i] = puz[i]; wsol[i] = sol[i]; is_new[i] = 0; }
+  int dcnt[17];
+  for (int d = 0; d <= 16; d++) dcnt[d] = 0;
+  for (int i = 0; i < N; i++) if (work[i]) dcnt[work[i]]++;
+
+  // Step 1: Add reheat_k new clues (preferring existing digits with count <= 4)
+  u8 empty[N]; int ne = 0;
+  for (int i = 0; i < N; i++) if (!work[i] && dcnt[wsol[i]] > 0 && dcnt[wsol[i]] <= 4) empty[ne++] = (u8)i;
+  if (ne < reheat_k) { ne = 0; for (int i = 0; i < N; i++) if (!work[i]) empty[ne++] = (u8)i; }
+  int added = 0;
+  for (int k = 0; k < reheat_k && ne > 0; k++) {
+    int j = (int)rng_bounded((u32)ne);
+    int c = empty[j]; empty[j] = empty[--ne];
+    work[c] = wsol[c]; is_new[c] = 1; added++;
+  }
+  int wc = cur_c + added;
+
+  // Step 2: Biased drop of OLD clues first (shifts skeleton!)
+  wc = minimize_biased(work, is_new, wc, level);
+
+  // Step 3: Run 10 fast {-1,+1} plateau/descent steps on the rewired puzzle!
+  for (int s = 0; s < 10 && !should_stop(); s++) {
+    wc = logic_1out1in(work, wsol, wc, level, 8);
+  }
+  // Accept if <= cur_c (or strictly better -> breakthrough!)
+  if (wc <= cur_c) {
+    for (int i = 0; i < N; i++) { puz[i] = work[i]; sol[i] = wsol[i]; }
+    mine_2digit_kempe(sol);
+    if (wc < cur_c) {
+      stat_imp_over++;
+      publish(puz, sol, wc);
     } else {
-      // Timeout (-2): add a random NEW empty cell with highest cell_ua_deg to break search hardness fast
-      int best_sc = -1, ties = 0;
-      for (int i = 0; i < N; i++) {
-        if (work[i]) continue;
-        int sc = (cur[i] ? 0 : 4) + (int)cell_ua_deg[i];
-        if (sc > best_sc) { best_sc = sc; best_c = i; ties = 1; }
-        else if (sc == best_sc) { ties++; if (rng_bounded((u32)ties) == 0) best_c = i; }
-      }
+      stat_side_over++;
     }
-    if (best_c < 0) return cur_clues;
-    work[best_c] = sol[best_c];
-    wm.w[best_c >> 6] |= 1ULL << (best_c & 63);
-    w_clues++;
+    return wc;
   }
-  if (!made_unique) return cur_clues;
-
-  // Phase 3: Prune OLD clues FIRST so new repair clues anchor a brand-new basin!
-  int pruned = minimize_puzzle_biased(work, sol, w_clues, cur);
-  if (pruned < cur_clues) {
-    for (int i = 0; i < N; i++) cur[i] = work[i];
-    stat_lns_imp++;
-    if (pruned < (int)best_clues_value) publish(cur, sol, pruned);
-    return pruned;
-  }
-  if (pruned == cur_clues && allow_sideways) {
-    int diff = 0;
-    for (int i = 0; i < N; i++) if ((cur[i] != 0) != (work[i] != 0)) diff++;
-    if (diff >= 4) {
-      for (int i = 0; i < N; i++) cur[i] = work[i];
-      stat_lns_side++;
-      return pruned;
-    }
-  }
-  if (pruned <= cur_clues + allow_up && allow_up > 0) {
-    for (int i = 0; i < N; i++) cur[i] = work[i];
-    return pruned;
-  }
-  return cur_clues;
+  return cur_c;
 }
 
-// ==================== CORRELATED {-2, +1} WITH MULTI-SAMPLE ALT INTERSECTION ====================
-// Pick 2 clues that share a row, col, box, or digit (so their constraint footprints overlap!),
-// sample up to 4 randomized alt solutions to intersect diff(sol, alt_i), and test the intersection!
-static int surgical_2out1in(u8 *cur, const u8 *sol, int cur_clues, int trials) {
-  u8 cidx[N]; int cn = 0;
-  for (int i = 0; i < N; i++) if (cur[i]) cidx[cn++] = (u8)i;
-  if (cn < 10) return cur_clues;
-  u8 alt[N];
-  int cap = node_cap_for(cur_clues - 1);
-  int scap = cap / 5;
-  if (scap < 500) scap = 500;
-  if (scap > 1200) scap = 1200;
-
-  for (int t = 0; t < trials && !should_stop(); t++) {
-    int i1 = cidx[rng_bounded((u32)cn)];
-    // Find a correlated 2nd clue (same row, col, box, or same digit) 80% of the time!
-    int i2 = -1;
-    if ((t & 3) != 0) {
-      u8 corr[N]; int crn = 0;
-      int r1 = i1 >> 4, c1 = i1 & 15, b1 = ((i1 >> 6) * 4) + (c1 >> 2);
-      u8 d1 = cur[i1];
-      for (int k = 0; k < cn; k++) {
-        int j = cidx[k];
-        if (j == i1) continue;
-        int r2 = j >> 4, c2 = j & 15, b2 = ((j >> 6) * 4) + (c2 >> 2);
-        if (r1 == r2 || c1 == c2 || b1 == b2 || cur[j] == d1) corr[crn++] = (u8)j;
-      }
-      if (crn > 0) i2 = corr[rng_bounded((u32)crn)];
-    }
-    if (i2 < 0) {
-      i2 = cidx[rng_bounded((u32)cn)];
-      if (i2 == i1) continue;
-    }
-
-    u8 s1 = cur[i1], s2 = cur[i2];
-    cur[i1] = 0; cur[i2] = 0;
-    Mask256 pm = make_mask(cur);
-
-    // Filter via small-UA intersection first
-    u64 inter[4] = { ~pm.w[0], ~pm.w[1], ~pm.w[2], ~pm.w[3] };
-    inter[i1 >> 6] &= ~(1ULL << (i1 & 63));
-    inter[i2 >> 6] &= ~(1ULL << (i2 & 63));
-    for (u32 u = 0; u < ua_count; u++) {
-      if (((ua_list[u].w[0] & pm.w[0]) | (ua_list[u].w[1] & pm.w[1]) |
-           (ua_list[u].w[2] & pm.w[2]) | (ua_list[u].w[3] & pm.w[3])) == 0) {
-        for (int w = 0; w < 4; w++) inter[w] &= ua_list[u].w[w];
-        if ((inter[0] | inter[1] | inter[2] | inter[3]) == 0) break;
-      }
-    }
-    if ((inter[0] | inter[1] | inter[2] | inter[3]) == 0) {
-      cur[i1] = s1; cur[i2] = s2;
-      continue;
-    }
-
-    // Sample up to 4 randomized alt solutions to shrink inter!
-    int aborted = 0;
-    for (int s = 0; s < 4; s++) {
-      int r = solve_fast(cur, sol, alt, scap, 1);
-      if (r == 1) {
-        // Removing BOTH i1 and i2 is ALREADY unique! (-2 clues!)
-        int nc = minimize_puzzle(cur, sol, cur_clues - 2);
-        stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r != 2) { aborted = 1; break; }
-      ua_add_diff(sol, alt);
-      u64 dmask[4] = {0, 0, 0, 0};
-      for (int i = 0; i < N; i++) if (sol[i] != alt[i]) dmask[i >> 6] |= 1ULL << (i & 63);
-      for (int w = 0; w < 4; w++) inter[w] &= dmask[w];
-      int cnt = popcnt64(inter[0]) + popcnt64(inter[1]) + popcnt64(inter[2]) + popcnt64(inter[3]);
-      if (cnt == 0) { aborted = 1; break; }
-      if (cnt <= 4) break;
-    }
-    if (aborted) {
-      cur[i1] = s1; cur[i2] = s2;
-      continue;
-    }
-
-    // Test up to 5 candidate +1 cells in inter!
-    u8 cands[256]; int ncand = 0;
-    for (int w = 0; w < 4; w++) {
-      u64 bits = inter[w];
-      while (bits) { int b = ctz64(bits); bits &= bits - 1; cands[ncand++] = (u8)(w * 64 + b); }
-    }
-    shuffle_u8(cands, ncand);
-    int limit = ncand < 5 ? ncand : 5;
-    for (int ci = 0; ci < limit; ci++) {
-      int add = cands[ci];
-      cur[add] = sol[add];
-      int r = solve_fast(cur, sol, alt, cap, 0);
-      if (r == 1) {
-        int nc = minimize_puzzle(cur, sol, cur_clues - 1);
-        stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r == 2) ua_add_diff(sol, alt);
-      cur[add] = 0;
-    }
-    cur[i1] = s1; cur[i2] = s2;
-  }
-  return cur_clues;
-}
-
-// ==================== SURGICAL {-1, +1} PLATEAU WALK ====================
-// Remove 1 clue, intersect up to 3 randomized alt solutions to find a DIFFERENT cell
-// that restores uniqueness. Moves effortlessly across the plateau at 70-85 clues!
-static int surgical_1out1in(u8 *cur, const u8 *sol, int cur_clues, int max_tries) {
-  u8 cidx[N]; int cn = 0;
-  for (int i = 0; i < N; i++) if (cur[i]) cidx[cn++] = (u8)i;
-  if (cn < 10) return cur_clues;
-  shuffle_u8(cidx, cn);
-  u8 alt[N];
-  int cap = node_cap_for(cur_clues);
-  int scap = cap / 5;
-  if (scap < 500) scap = 500;
-  if (scap > 1200) scap = 1200;
-
-  for (int t = 0; t < max_tries && t < cn && !should_stop(); t++) {
-    int i1 = cidx[t];
-    u8 s1 = cur[i1];
-    cur[i1] = 0;
-    Mask256 pm = make_mask(cur);
-
-    u64 inter[4] = { ~pm.w[0], ~pm.w[1], ~pm.w[2], ~pm.w[3] };
-    inter[i1 >> 6] &= ~(1ULL << (i1 & 63)); // must pick a DIFFERENT cell!
-    for (u32 u = 0; u < ua_count; u++) {
-      if (((ua_list[u].w[0] & pm.w[0]) | (ua_list[u].w[1] & pm.w[1]) |
-           (ua_list[u].w[2] & pm.w[2]) | (ua_list[u].w[3] & pm.w[3])) == 0) {
-        for (int w = 0; w < 4; w++) inter[w] &= ua_list[u].w[w];
-        if ((inter[0] | inter[1] | inter[2] | inter[3]) == 0) break;
-      }
-    }
-    if ((inter[0] | inter[1] | inter[2] | inter[3]) == 0) { cur[i1] = s1; continue; }
-
-    int aborted = 0;
-    for (int s = 0; s < 3; s++) {
-      int r = solve_fast(cur, sol, alt, scap, 1);
-      if (r == 1) {
-        // Removing i1 alone was unique! (-1 clue!)
-        int nc = minimize_puzzle(cur, sol, cur_clues - 1);
-        stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r != 2) { aborted = 1; break; }
-      ua_add_diff(sol, alt);
-      u64 dmask[4] = {0,0,0,0};
-      for (int i = 0; i < N; i++) if (sol[i] != alt[i]) dmask[i >> 6] |= 1ULL << (i & 63);
-      for (int w = 0; w < 4; w++) inter[w] &= dmask[w];
-      int cnt = popcnt64(inter[0]) + popcnt64(inter[1]) + popcnt64(inter[2]) + popcnt64(inter[3]);
-      if (cnt == 0) { aborted = 1; break; }
-      if (cnt <= 6) break;
-    }
-    if (aborted) { cur[i1] = s1; continue; }
-
-    u8 cands[256]; int ncand = 0;
-    for (int w = 0; w < 4; w++) {
-      u64 bits = inter[w];
-      while (bits) { int b = ctz64(bits); bits &= bits - 1; cands[ncand++] = (u8)(w * 64 + b); }
-    }
-    shuffle_u8(cands, ncand);
-    int lim = ncand < 4 ? ncand : 4;
-    for (int ci = 0; ci < lim; ci++) {
-      int add = cands[ci];
-      cur[add] = sol[add];
-      int r = solve_fast(cur, sol, alt, cap, 0);
-      if (r == 1) {
-        stat_lns_side++;
-        int nc = minimize_puzzle(cur, sol, cur_clues);
-        if (nc < cur_clues) stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r == 2) ua_add_diff(sol, alt);
-      cur[add] = 0;
-    }
-    cur[i1] = s1;
-  }
-  return cur_clues;
-}
-
-// ==================== SURGICAL {-3, +2} WITH INTERSECTION REPAIR ====================
-static int surgical_3out2in(u8 *cur, const u8 *sol, int cur_clues, int trials) {
-  u8 cidx[N]; int cn = 0;
-  for (int i = 0; i < N; i++) if (cur[i]) cidx[cn++] = (u8)i;
-  if (cn < 15) return cur_clues;
-  u8 alt[N];
-  int cap = node_cap_for(cur_clues - 1);
-  int scap = cap / 5;
-  if (scap < 500) scap = 500;
-  if (scap > 1200) scap = 1200;
-
-  for (int t = 0; t < trials && !should_stop(); t++) {
-    int i1 = cidx[rng_bounded((u32)cn)];
-    // Pick i2, i3 correlated with i1 (same row/col/box/digit)
-    u8 corr[N]; int crn = 0;
-    int r1 = i1 >> 4, c1 = i1 & 15, b1 = ((i1 >> 6) * 4) + (c1 >> 2);
-    u8 d1 = cur[i1];
-    for (int k = 0; k < cn; k++) {
-      int j = cidx[k];
-      if (j == i1) continue;
-      int r2 = j >> 4, c2 = j & 15, b2 = ((j >> 6) * 4) + (c2 >> 2);
-      if (r1 == r2 || c1 == c2 || b1 == b2 || cur[j] == d1) corr[crn++] = (u8)j;
-    }
-    int i2, i3;
-    if (crn >= 2) {
-      shuffle_u8(corr, crn);
-      i2 = corr[0]; i3 = corr[1];
-    } else {
-      i2 = cidx[rng_bounded((u32)cn)];
-      i3 = cidx[rng_bounded((u32)cn)];
-      if (i2 == i1 || i3 == i1 || i2 == i3) continue;
-    }
-
-    u8 s1 = cur[i1], s2 = cur[i2], s3 = cur[i3];
-    cur[i1] = 0; cur[i2] = 0; cur[i3] = 0;
-
-    // Step 1: Pick best 1st repair cell from frequency across 3 alt solutions (preferring non-old cells!)
-    u8 freq[N];
-    for (int i = 0; i < N; i++) freq[i] = 0;
-    int ok1 = 1;
-    for (int s = 0; s < 3; s++) {
-      int r = solve_fast(cur, sol, alt, scap, 1);
-      if (r == 1) {
-        int nc = minimize_puzzle(cur, sol, cur_clues - 3);
-        stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r != 2) { ok1 = 0; break; }
-      ua_add_diff(sol, alt);
-      for (int i = 0; i < N; i++) if (!cur[i] && sol[i] != alt[i]) freq[i]++;
-    }
-    if (!ok1) { cur[i1]=s1; cur[i2]=s2; cur[i3]=s3; continue; }
-    freq[i1] = 0; freq[i2] = 0; freq[i3] = 0;
-    int add1 = -1, best_f = 0, ties = 0;
-    for (int i = 0; i < N; i++) {
-      if (freq[i] > best_f) { best_f = freq[i]; add1 = i; ties = 1; }
-      else if (freq[i] == best_f && best_f > 0) { ties++; if (rng_bounded((u32)ties) == 0) add1 = i; }
-    }
-    if (add1 < 0) { cur[i1]=s1; cur[i2]=s2; cur[i3]=s3; continue; }
-    cur[add1] = sol[add1];
-
-    // Step 2: Intersect up to 4 alt solutions to find a single 2nd cell that finishes uniqueness!
-    Mask256 pm = make_mask(cur);
-    u64 inter[4] = { ~pm.w[0], ~pm.w[1], ~pm.w[2], ~pm.w[3] };
-    inter[i1 >> 6] &= ~(1ULL << (i1 & 63));
-    inter[i2 >> 6] &= ~(1ULL << (i2 & 63));
-    inter[i3 >> 6] &= ~(1ULL << (i3 & 63));
-    for (u32 u = 0; u < ua_count; u++) {
-      if (((ua_list[u].w[0] & pm.w[0]) | (ua_list[u].w[1] & pm.w[1]) |
-           (ua_list[u].w[2] & pm.w[2]) | (ua_list[u].w[3] & pm.w[3])) == 0) {
-        for (int w = 0; w < 4; w++) inter[w] &= ua_list[u].w[w];
-        if ((inter[0]|inter[1]|inter[2]|inter[3]) == 0) break;
-      }
-    }
-    int ok2 = (inter[0]|inter[1]|inter[2]|inter[3]) != 0;
-    for (int s = 0; s < 4 && ok2; s++) {
-      int r = solve_fast(cur, sol, alt, scap, 1);
-      if (r == 1) {
-        int nc = minimize_puzzle(cur, sol, cur_clues - 2);
-        stat_lns_imp++;
-        if (nc < (int)best_clues_value) publish(cur, sol, nc);
-        return nc;
-      }
-      if (r != 2) { ok2 = 0; break; }
-      ua_add_diff(sol, alt);
-      u64 dm[4] = {0,0,0,0};
-      for (int i = 0; i < N; i++) if (sol[i] != alt[i]) dm[i >> 6] |= 1ULL << (i & 63);
-      for (int w = 0; w < 4; w++) inter[w] &= dm[w];
-      int cnt = popcnt64(inter[0])+popcnt64(inter[1])+popcnt64(inter[2])+popcnt64(inter[3]);
-      if (cnt == 0) { ok2 = 0; break; }
-      if (cnt <= 4) break;
-    }
-    if (ok2) {
-      u8 cands[256]; int ncand = 0;
-      for (int w = 0; w < 4; w++) {
-        u64 bits = inter[w];
-        while (bits) { int b = ctz64(bits); bits &= bits - 1; cands[ncand++] = (u8)(w * 64 + b); }
-      }
-      shuffle_u8(cands, ncand);
-      int lim = ncand < 4 ? ncand : 4;
-      for (int ci = 0; ci < lim; ci++) {
-        int add2 = cands[ci];
-        cur[add2] = sol[add2];
-        int r = solve_fast(cur, sol, alt, cap, 0);
-        if (r == 1) {
-          int nc = minimize_puzzle(cur, sol, cur_clues - 1);
-          stat_lns_imp++;
-          if (nc < (int)best_clues_value) publish(cur, sol, nc);
-          return nc;
-        }
-        if (r == 2) ua_add_diff(sol, alt);
-        cur[add2] = 0;
-      }
-    }
-    cur[add1] = 0; cur[i1] = s1; cur[i2] = s2; cur[i3] = s3;
-  }
-  return cur_clues;
-}
-
-// ==================== ROYLE-STYLE LOCAL UA SWAP ====================
-static int royle_swap(u8 *sol, u8 *puz, int cur_clues) {
-  if (kempe_count == 0) return cur_clues;
-  // Find a Kempe component of size 4..10 intersecting puz in 1..2 clues
-  int order[MAX_KEMPE];
-  for (int i = 0; i < kempe_count; i++) order[i] = i;
-  for (int i = kempe_count - 1; i > 0; i--) {
-    int j = (int)rng_bounded((u32)(i + 1));
-    int t = order[i]; order[i] = order[j]; order[j] = t;
-  }
-  for (int t = 0; t < kempe_count && t < 32; t++) {
-    KempeComp *kc = &kempe_list[order[t]];
+static int royle_swap_logic(u8 *sol, u8 *puz, int cur_c, int level) {
+  if (kempe_count == 0) return cur_c;
+  for (int att = 0; att < 12 && !should_stop(); att++) {
+    KempeComp *kc = &kempe_list[rng_bounded((u32)kempe_count)];
     int hit = 0;
     for (int k = 0; k < kc->len; k++) if (puz[kc->cells[k]]) hit++;
-    if (hit < 1 || hit > 2) continue;
+    if (hit == 0 || hit > 2) continue;
 
-    u8 new_sol[N], new_puz[N];
-    for (int i = 0; i < N; i++) { new_sol[i] = sol[i]; new_puz[i] = puz[i]; }
+    u8 nsol[N], npuz[N];
+    for (int i = 0; i < N; i++) { nsol[i] = sol[i]; npuz[i] = puz[i]; }
     for (int k = 0; k < kc->len; k++) {
       int c = kc->cells[k];
-      u8 nv = (new_sol[c] == kc->d1) ? kc->d2 : kc->d1;
-      new_sol[c] = nv;
-      if (new_puz[c]) new_puz[c] = nv;
+      u8 nv = (nsol[c] == kc->d1) ? kc->d2 : kc->d1;
+      nsol[c] = nv;
+      if (npuz[c]) npuz[c] = nv;
     }
-    if (!grid_ok(new_sol)) continue;
-    // Check if carried puzzle is unique on new_sol (or repairable with +1 clue and pruned!)
-    u8 alt[N];
-    int r = solve_fast(new_puz, new_sol, alt, node_cap_for(cur_clues), 0);
-    if (r == 1) {
-      for (int i = 0; i < N; i++) { sol[i] = new_sol[i]; puz[i] = new_puz[i]; }
+    if (solve_logic(npuz, level, 0) == 1) {
+      for (int i = 0; i < N; i++) { sol[i] = nsol[i]; puz[i] = npuz[i]; }
       mine_2digit_kempe(sol);
-      int nc = minimize_puzzle(puz, sol, cur_clues);
-      if (nc < cur_clues) stat_royle_imp++;
-      return nc;
-    } else if (r == 2) {
-      // Pick 1 cell in diff(new_sol, alt) to repair, then prune back!
-      int add = -1, ties = 0;
-      for (int i = 0; i < N; i++) {
-        if (!new_puz[i] && new_sol[i] != alt[i]) {
-          ties++;
-          if (rng_bounded((u32)ties) == 0) add = i;
-        }
-      }
-      if (add >= 0) {
-        new_puz[add] = new_sol[add];
-        if (solve_fast(new_puz, new_sol, 0, node_cap_for(cur_clues + 1), 0) == 1) {
-          int nc = minimize_puzzle(new_puz, new_sol, cur_clues + 1);
-          if (nc <= cur_clues) {
-            for (int i = 0; i < N; i++) { sol[i] = new_sol[i]; puz[i] = new_puz[i]; }
-            mine_2digit_kempe(sol);
-            if (nc < cur_clues) stat_royle_imp++;
-            return nc;
-          }
-        }
-      }
+      stat_morphs++;
+      int nc2 = minimize_logic(puz, cur_c, level);
+      publish(puz, sol, nc2);
+      return nc2;
     }
   }
-  return cur_clues;
+  return cur_c;
 }
 
-// ==================== WASM EXPORTS ====================
+// ============================================================
+// WASM ABI Exports
+// ============================================================
 #ifdef __wasm__
 __attribute__((export_name("seed_solution_ptr")))
 #endif
@@ -1432,12 +1644,7 @@ u8 *seed_puzzle_ptr(void) { return seed_puzzle; }
 #ifdef __wasm__
 __attribute__((export_name("set_seed_mode")))
 #endif
-void set_seed_mode(int mode) {
-  seed_mode = mode;
-  seed_gens = 0;
-  seed_puzzle_done = 0;
-  seed_have_best = 0;
-}
+void set_seed_mode(int mode) { seed_mode = mode; seed_puzzle_done = 0; }
 
 #ifdef __wasm__
 __attribute__((export_name("puzzle_ptr")))
@@ -1461,45 +1668,49 @@ void run_search(u32 seed_lo, u32 seed_hi, u32 tid) {
   init_geometry();
   rng_state = (((u64)seed_hi << 32) | (u64)seed_lo) ^ ((u64)tid * 0x9E3779B97F4A7C15ULL);
   if (!rng_state) rng_state = 0x123456789abcdef0ULL;
+#ifdef __wasm__
   best_clues_value = 257;
+#endif
+  local_best_clues = 257;
   stop_cache = 0;
   stop_checks = 0;
   elite_count = 0;
+  tabu_clock = 1;
+  for (int i = 0; i < N; i++) tabu_stamp[i] = 0;
   search_start_ms = host_now_ms();
 
   u8 sol[N], puz[N];
+  int have_seeded = 0, seeded_c = 256;
 
-  // Handle seed_mode == 2 (starting puzzle + solution): seed into elite pool & intensify immediately!
-  int have_seeded_start = 0;
-  int seeded_c = 256;
   if (seed_mode == 2 && !seed_puzzle_done) {
     seed_puzzle_done = 1;
-    int loaded = 1;
+    int ok = 1;
     for (int i = 0; i < N; i++) {
-      if (seed_solution[i] < 1 || seed_solution[i] > 16) loaded = 0;
+      if (seed_solution[i] < 1 || seed_solution[i] > 16) ok = 0;
       sol[i] = seed_solution[i];
       puz[i] = (seed_puzzle[i] >= 1 && seed_puzzle[i] <= 16) ? seed_puzzle[i] : 0;
     }
-    if (loaded && grid_ok(sol)) {
-      mine_2digit_kempe(sol);
-      seeded_c = clue_total(puz);
-      seeded_c = minimize_puzzle(puz, sol, seeded_c);
-      publish(puz, sol, seeded_c);
-      elite_add(sol, puz, seeded_c);
-      have_seeded_start = 1;
+    if (ok && grid_ok(sol)) {
+      int sc = clue_total(puz);
+      if (sc > 0 && solve_logic(puz, 3, 0) == 1) {
+        mine_2digit_kempe(sol);
+        seeded_c = minimize_logic(puz, sc, 3);
+        publish(puz, sol, seeded_c);
+        elite_add(sol, puz, seeded_c);
+        have_seeded = 1;
+      }
     }
   }
 
   int outer = 0;
-  while (!host_should_stop()) {
+  while (!should_stop()) {
     outer++;
     int c = 256;
-    if (have_seeded_start) {
-      have_seeded_start = 0;
+    if (have_seeded) {
+      have_seeded = 0;
       c = seeded_c;
       mine_2digit_kempe(sol);
     } else if (seed_mode != 0) {
-      // Seeded mode: alternate intensifying best elite entry and fresh dig on seed_solution
       if (elite_count > 0 && (outer & 1) == 0) {
         int pick = 0;
         for (int i = 1; i < elite_count; i++) if (elite_pool[i].clues < elite_pool[pick].clues) pick = i;
@@ -1510,65 +1721,101 @@ void run_search(u32 seed_lo, u32 seed_hi, u32 tid) {
         for (int i = 0; i < N; i++) sol[i] = seed_solution[i];
         if (!grid_ok(sol)) break;
         mine_2digit_kempe(sol);
-        int drop_d = 1 + (int)rng_bounded(16);
-        c = dig_initial(puz, sol, drop_d);
+        int dd = 1 + (int)rng_bounded(16);
+        c = (outer & 1) ? construct_bottom_up(puz, sol, dd, 2) : dig_initial_logic(puz, sol, dd, 2);
         elite_add(sol, puz, c);
       }
-    } else if (elite_count >= 4 && (outer % 3 != 1)) {
-      // Intensify from elite pool (2/3 of outer iterations once pool is populated!)
-      int pick = (int)rng_bounded((u32)elite_count);
-      // Bias toward best half of elite pool
-      int pick2 = (int)rng_bounded((u32)elite_count);
-      if (elite_pool[pick2].clues < elite_pool[pick].clues) pick = pick2;
-      for (int i = 0; i < N; i++) {
-        sol[i] = elite_pool[pick].sol[i];
-        puz[i] = elite_pool[pick].puz[i];
+    #ifndef __wasm__
+    } else if ((elite_count >= 2 || (g_shared_elite_count > 0 && tid > 1)) && ((tid == 1) ? (outer % 3 != 1) : (outer % 8 != 1))) {
+#else
+    } else if (elite_count >= 2 && (outer % 5 != 1)) {
+#endif
+      // Intensify from best elite (or top shared elite in native multi-core!)
+      int loaded_shared = 0;
+#ifndef __wasm__
+      if ((tid > 1) || ((outer & 1) == 0)) {
+        pthread_mutex_lock(&g_pub_mtx);
+        if (g_shared_elite_count > 0) {
+          // 3-way tournament strongly biased toward the lowest-clue shared elites!
+          int p1 = (int)rng_bounded((u32)g_shared_elite_count);
+          int p2 = (int)rng_bounded((u32)g_shared_elite_count);
+          int p3 = (int)rng_bounded((u32)g_shared_elite_count);
+          if (g_shared_elite[p2].clues < g_shared_elite[p1].clues) p1 = p2;
+          if (g_shared_elite[p3].clues < g_shared_elite[p1].clues) p1 = p3;
+          for (int i = 0; i < N; i++) { sol[i] = g_shared_elite[p1].sol[i]; puz[i] = g_shared_elite[p1].puz[i]; }
+          c = g_shared_elite[p1].clues;
+          loaded_shared = 1;
+        }
+        pthread_mutex_unlock(&g_pub_mtx);
       }
-      c = elite_pool[pick].clues;
+#endif
+      if (!loaded_shared) {
+        int pick = (int)rng_bounded((u32)elite_count);
+        int pick2 = (int)rng_bounded((u32)elite_count);
+        if (elite_pool[pick2].clues < elite_pool[pick].clues) pick = pick2;
+        for (int i = 0; i < N; i++) { sol[i] = elite_pool[pick].sol[i]; puz[i] = elite_pool[pick].puz[i]; }
+        c = elite_pool[pick].clues;
+      }
       mine_2digit_kempe(sol);
-      // Optional Royle swap on elite entry to escape grid local minimum
-      if ((outer & 1) == 0) {
-        c = royle_swap(sol, puz, c);
-      }
+      if ((outer & 1) == 0) c = royle_swap_logic(sol, puz, c, 2);
     } else {
-      // Fresh low-UA4 screened random 16x16 grid!
-      if (!fill_random_screened(sol, 5)) break;
-      mine_2digit_kempe(sol);
-      int drop_d = 1 + (int)rng_bounded(16);
-      c = dig_initial(puz, sol, drop_d);
+      if ((outer % 4) == 0 && fill_sym180_one(sol)) {
+        mine_2digit_kempe(sol);
+        c = dig_sym180_warmstart(puz, sol);
+        mine_2digit_kempe(sol);
+      } else {
+        if (!fill_random_screened(sol, 4)) break;
+        mine_2digit_kempe(sol);
+        int dd = 1 + (int)rng_bounded(16);
+        c = (outer & 1) ? construct_bottom_up(puz, sol, dd, 2) : dig_initial_logic(puz, sol, dd, 2);
+      }
       elite_add(sol, puz, c);
     }
 
-    // Main hybrid intensification loop: {-2,+1} + {-3,+2} + {-1,+1} plateau walks + LNS + Royle swaps!
     int stall = 0;
     int local_best = c;
-    for (int it = 0; it < 1200 && stall < 90 && !should_stop(); it++) {
+    for (int it = 0; it < 3500 && !should_stop(); it++) {
+      int max_stall = (local_best <= 69) ? 320 : ((local_best <= 71) ? 200 : 100);
+      if (stall >= max_stall) break;
+      // Main inner loop uses fast Level-2 + 2-stage gated Level-3 (only when solved >= 160)!
+      int lvl = 2;
       int nc = c;
       int phase = it % 6;
-      if (phase == 0 || phase == 3) {
-        nc = surgical_2out1in(puz, sol, c, 30);
-      } else if (phase == 1 || phase == 4) {
-        nc = surgical_3out2in(puz, sol, c, 15);
-      } else if (phase == 2) {
-        // Fast plateau walk: 3 consecutive {-1, +1} moves to shift the clue set!
-        for (int w = 0; w < 3 && !should_stop(); w++) nc = surgical_1out1in(puz, sol, nc, 15);
+      if (phase == 0 || phase == 2 || phase == 4) {
+        nc = logic_1out1in(puz, sol, c, lvl, 12);
+      } else if (phase == 1) {
+        int allow_up = (stall >= 20 && (it % 12 == 1) && c <= local_best + 1) ? 1 : 0;
+        nc = op_over_repair(puz, sol, c, lvl, 1, allow_up);
+      } else if (phase == 3) {
+        nc = logic_lns_ruin(puz, sol, c, lvl, 1, (stall >= 35 && c <= local_best + 1) ? 2 : 0);
       } else {
-        // Occasional medium LNS jump when stuck
-        int k = (stall < 40) ? (5 + (int)rng_bounded(6)) : (8 + (int)rng_bounded(10));
-        nc = lns_step(puz, sol, c, k, 1, 0);
+        // Reheat-and-Quench Basin Hopper (+2..+4 clues -> rewire -> quench!)
+        int rk = 2 + (int)rng_bounded(3);
+        nc = op_reheat_quench(puz, sol, c, lvl, rk);
       }
+
+      // Zero-overhead stall-triggered Exact R[d,v] {-2,+1} + Deep L5 Bivalue/Bilocal Nishio polish!
+      if (nc <= 71 && stall > 0 && (stall % ((nc <= 68) ? 15 : 25) == 0) && !should_stop()) {
+        int pc = op_exact_21(puz, sol, nc, lvl);
+        if (pc < nc) nc = pc;
+        int pc2 = minimize_logic(puz, nc, 5);
+        if (pc2 < nc) {
+          nc = pc2;
+          publish(puz, sol, nc);
+        }
+      }
+
       if (nc < local_best) {
         local_best = nc;
         stall = 0;
         elite_add(sol, puz, nc);
-      } else if (nc < c) {
-        stall = 0;
       } else {
         stall++;
       }
       c = nc;
-      if (!seed_mode && stall > 0 && (stall % 20 == 0)) {
-        int rc = royle_swap(sol, puz, c);
+
+      if (!seed_mode && stall > 0 && (stall % 30 == 0)) {
+        int rc = royle_swap_logic(sol, puz, c, lvl);
         if (rc < local_best) { local_best = rc; stall = 0; elite_add(sol, puz, rc); }
         c = rc;
       }
@@ -1580,7 +1827,6 @@ void run_search(u32 seed_lo, u32 seed_hi, u32 tid) {
 #ifdef NATIVE_CLI
 static double cli_t0 = 0;
 static double cli_limit_ms = 30000.0;
-static int cli_quiet = 0;
 
 static double host_now_ms(void) {
   struct timespec ts;
@@ -1591,43 +1837,103 @@ static int host_should_stop(void) {
   return (host_now_ms() - cli_t0) >= cli_limit_ms ? 1 : 0;
 }
 static void host_breakthrough(int clues, int elapsed_ms) {
-  if (!cli_quiet) {
-    printf("  [t=%6.2fs] NEW BEST: %d clues (solves=%llu, lns_imp=%llu, side=%llu, royle=%llu, grids=%llu)\n",
-           elapsed_ms / 1000.0, clues,
-           (unsigned long long)stat_solves, (unsigned long long)stat_lns_imp,
-           (unsigned long long)stat_lns_side, (unsigned long long)stat_royle_imp,
-           (unsigned long long)stat_grids);
-    fflush(stdout);
-  }
+  printf("  [t=%7.2fs] NEW BEST: %d clues (logic=%llu, resumes=%llu, imp11=%llu, imp21=%llu, impOver=%llu, impLNS=%llu, morphs=%llu)\n",
+         elapsed_ms / 1000.0, clues,
+         (unsigned long long)stat_logic_calls, (unsigned long long)stat_resumes,
+         (unsigned long long)stat_imp_11, (unsigned long long)stat_imp_21,
+         (unsigned long long)stat_imp_over, (unsigned long long)stat_imp_lns,
+         (unsigned long long)stat_morphs);
+  fflush(stdout);
+}
+
+typedef struct {
+  u32 seed;
+  u32 tid;
+  u64 logic_calls;
+  u64 resumes;
+  u64 imp11, imp21, impOver, impLNS, morphs, grids;
+} WorkerArg;
+
+static void *worker_main(void *arg) {
+  WorkerArg *wa = (WorkerArg *)arg;
+  run_search(wa->seed, 0x9e3779b9u, wa->tid);
+  wa->logic_calls = stat_logic_calls;
+  wa->resumes = stat_resumes;
+  wa->imp11 = stat_imp_11;
+  wa->imp21 = stat_imp_21;
+  wa->impOver = stat_imp_over;
+  wa->impLNS = stat_imp_lns;
+  wa->morphs = stat_morphs;
+  wa->grids = stat_grids;
+  return NULL;
 }
 
 int main(int argc, char **argv) {
   setbuf(stdout, NULL);
   double secs = (argc >= 2) ? atof(argv[1]) : 30.0;
   u32 seed = (argc >= 3) ? (u32)atoi(argv[2]) : 42;
+  int nthreads = (argc >= 4) ? atoi(argv[3]) : 1;
+  if (nthreads < 1) nthreads = 1;
+  if (nthreads > 32) nthreads = 32;
   cli_limit_ms = secs * 1000.0;
   cli_t0 = host_now_ms();
-  printf("=== search_classic16_v2 SINGLE-CORE BENCHMARK (%.0fs, seed=%u) ===\n", secs, seed);
-  if (argc >= 5 && strlen(argv[3]) == 256 && strlen(argv[4]) == 256) {
+  init_geometry();
+  best_clues_value = 257;
+  g_shared_elite_count = 0;
+
+  if (argc >= 7 && strcmp(argv[4], "--free-seed") == 0 && strlen(argv[5]) == 256 && strlen(argv[6]) == 256) {
+    set_seed_mode(0);
+    u8 fp[N], fs[N];
+    int fc = 0;
+    for (int i = 0; i < N; i++) {
+      char cp = argv[5][i], cs = argv[6][i];
+      fp[i] = (cp >= '1' && cp <= '9') ? (u8)(cp - '0') : (cp >= 'A' && cp <= 'G' ? (u8)(cp - 'A' + 10) : 0);
+      fs[i] = (cs >= '1' && cs <= '9') ? (u8)(cs - '0') : (cs >= 'A' && cs <= 'G' ? (u8)(cs - 'A' + 10) : 0);
+      if (fp[i]) fc++;
+    }
+    best_clues_value = (u32)fc;
+    for (int i = 0; i < N; i++) { puzzle_out[i] = fp[i]; solution_out[i] = fs[i]; g_shared_elite[0].puz[i] = fp[i]; g_shared_elite[0].sol[i] = fs[i]; }
+    g_shared_elite[0].clues = fc;
+    g_shared_elite_count = 1;
+    printf("Loaded FREE-MORPH warm-start seed: %d clues\n", fc);
+  } else if (argc >= 6 && strlen(argv[4]) == 256 && strlen(argv[5]) == 256) {
     set_seed_mode(2);
     for (int i = 0; i < N; i++) {
-      char cp = argv[3][i], cs = argv[4][i];
+      char cp = argv[4][i], cs = argv[5][i];
       seed_puzzle[i] = (cp >= '1' && cp <= '9') ? (u8)(cp - '0') : (cp >= 'A' && cp <= 'G' ? (u8)(cp - 'A' + 10) : 0);
       seed_solution[i] = (cs >= '1' && cs <= '9') ? (u8)(cs - '0') : (cs >= 'A' && cs <= 'G' ? (u8)(cs - 'A' + 10) : 0);
     }
   } else {
     set_seed_mode(0);
   }
-  run_search(seed, 0x9e3779b9u, seed);
+
+  printf("=== search_classic16_v3 (%d threads, %.0fs, seed=%u) ===\n", nthreads, secs, seed);
+  pthread_t th[32];
+  WorkerArg wa[32];
+  for (int i = 0; i < nthreads; i++) {
+    memset(&wa[i], 0, sizeof(wa[i]));
+    wa[i].seed = seed + (u32)(i * 1009);
+    wa[i].tid = (u32)(i + 1);
+    if (nthreads == 1) worker_main(&wa[0]);
+    else pthread_create(&th[i], NULL, worker_main, &wa[i]);
+  }
+  if (nthreads > 1) {
+    for (int i = 0; i < nthreads; i++) pthread_join(th[i], NULL);
+  }
+
+  u64 tot_l = 0, tot_r = 0, t11 = 0, t21 = 0, tov = 0, tlns = 0, tm = 0, tg = 0;
+  for (int i = 0; i < nthreads; i++) {
+    tot_l += wa[i].logic_calls; tot_r += wa[i].resumes;
+    t11 += wa[i].imp11; t21 += wa[i].imp21; tov += wa[i].impOver;
+    tlns += wa[i].impLNS; tm += wa[i].morphs; tg += wa[i].grids;
+  }
   double dt = (host_now_ms() - cli_t0) / 1000.0;
-  printf("DONE %.2fs | best=%u clues | grids=%llu | solves=%llu (%.0f/s) | nodes=%llu | timeouts=%llu | ua_blk=%llu | lns=%llu (imp=%llu, side=%llu) | royle_imp=%llu\n",
-         dt, best_clues_value, (unsigned long long)stat_grids,
-         (unsigned long long)stat_solves, stat_solves / (dt + 1e-9),
-         (unsigned long long)stat_nodes_total, (unsigned long long)stat_timeouts,
-         (unsigned long long)stat_ua_blocks, (unsigned long long)stat_lns_tries,
-         (unsigned long long)stat_lns_imp, (unsigned long long)stat_lns_side,
-         (unsigned long long)stat_royle_imp);
-  // Print compact 256-char hex-16 string (1-9,A-G,.)
+  printf("DONE %.2fs | best=%u clues | grids=%llu | logic=%llu (%.0f/s) | resumes=%llu (%.0f/s) | imp11=%llu imp21=%llu impOver=%llu impLNS=%llu morphs=%llu\n",
+         dt, best_clues_value, (unsigned long long)tg,
+         (unsigned long long)tot_l, tot_l / (dt + 1e-9),
+         (unsigned long long)tot_r, tot_r / (dt + 1e-9),
+         (unsigned long long)t11, (unsigned long long)t21, (unsigned long long)tov,
+         (unsigned long long)tlns, (unsigned long long)tm);
   printf("PUZ: ");
   for (int i = 0; i < N; i++) {
     u8 v = puzzle_out[i];

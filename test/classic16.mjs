@@ -64,7 +64,7 @@ let instance;
 ({ instance } = await WebAssembly.instantiate(bytes, {
   env: {
     host_now_ms: () => Date.now(),
-    host_should_stop: () => (Date.now() - t0 >= 20000 || (best && best.clues <= 80) ? 1 : 0),
+    host_should_stop: () => (Date.now() - t0 >= 20000 || (best && best.clues <= 76) ? 1 : 0),
     host_progress: () => {},
     host_breakthrough: (clues) => {
       const mem = new Uint8Array(instance.exports.memory.buffer);
@@ -90,9 +90,12 @@ for (const name of [
 instance.exports.set_seed_mode(0);
 instance.exports.run_search(11, 2, 1);
 assert(best, "search published a puzzle");
-assert(best.clues <= 82, `WASM search stayed at ${best.clues} clues`);
+assert(best.clues <= 76, `WASM search stayed at ${best.clues} clues`);
+const verifyStart = Date.now();
 const check = verifyClassic16(best.puzzle);
+const verifyMs = Date.now() - verifyStart;
 assert(check.ok && check.clues === best.clues, "published puzzle is unique");
+assert(verifyMs < 5000, `verifyClassic16 took ${verifyMs}ms`);
 assert(best.solution.every((value) => value >= 1 && value <= 16), "solution uses 1..16");
 
 const rated = (() => {
