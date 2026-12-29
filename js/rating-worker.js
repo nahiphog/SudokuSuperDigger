@@ -37,7 +37,7 @@ self.onmessage = (event) => {
                 ? rateIntersection(msg.puzzle, msg.solution, msg.mode === "intersection_sum" ? "sum" : msg.mode === "intersection_product" ? "product" : "pencilmark")
               : msg.mode === "gattai" || msg.mode === "gattai-rectangle"
               ? rateGattai(msg.puzzle, msg.solution, msg.mode === "gattai-rectangle" ? "rectangle" : "slide")
-              : Vt(gridFromString(msg.puzzle), gridFromString(msg.solution), Gt(msg.mode), {});
+              : Qt(gridFromString(msg.puzzle), gridFromString(msg.solution), Ft(msg.mode), {});
     self.postMessage({
       type: "rated",
       id: msg.id,

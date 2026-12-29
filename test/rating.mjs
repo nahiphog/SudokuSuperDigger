@@ -6,7 +6,7 @@ import { RATING_MODE, formatRating, gridFromString, ratingMode, shouldDisplay } 
 const src = fs.readFileSync(new URL("../js/rating/simulation-worker.js", import.meta.url), "utf8");
 const g = globalThis;
 g.postMessage = () => {};
-(0, eval)(src + "\n;globalThis.__rate = Vt; globalThis.__solve = be; globalThis.__variant = Gt;");
+(0, eval)(src + "\n;globalThis.__rate = Qt; globalThis.__solve = be; globalThis.__variant = Ft;");
 
 const expectedInternal = {
   classic: "standard",
@@ -144,6 +144,63 @@ for (const variant of ["classic", "diagonal", "anti", "queen", "dutch", "pole", 
   }
   const rated = rateText(sample.puzzle, solution, variant);
   console.log(variant, formatRating(rated.rating, rated.score), "puzzle", sample.puzzle);
+  if (variant === "pole") {
+    if (rated.rating !== "Medium" || rated.score !== 880) {
+      throw new Error("pole sample should rate Medium (880), got " + formatRating(rated.rating, rated.score));
+    }
+  } else if (rated.techniques.includes("Pole Position Start") || rated.techniques.includes("Pole Position - Entropic lines")) {
+    throw new Error(variant + " rating must not use Pole Position Start or Entropic lines");
+  }
+}
+
+const poleRegressionPuzzle = "............8.5..........3..3.4.9..........7..8.7.6.........84...2.3.6...........";
+const poleRegressionSolution = "157963482923845761648271539736429158214358976589716324371692845892534617465187293";
+const poleRegressionGrid = stringToPuzzle(poleRegressionPuzzle);
+const poleRegressionCheck = verifyVariant("pole", poleRegressionGrid);
+if (!poleRegressionCheck.ok || puzzleToString(poleRegressionCheck.solution) !== poleRegressionSolution) {
+  throw new Error("pole regression puzzle is not the expected unique Pole Position grid");
+}
+if (!solutionFits("pole", poleRegressionGrid, poleRegressionCheck.solution)) {
+  throw new Error("pole regression solution does not fit Pole Position");
+}
+const poleRegressionSolved = g.__solve(gridFromString(poleRegressionPuzzle), "pole-position", 2, false);
+if (poleRegressionSolved.count !== 1 || poleRegressionSolved.solution.flat().join("") !== poleRegressionSolution) {
+  throw new Error("rating engine did not recover the pole regression solution");
+}
+const poleRegressionRated = rateText(poleRegressionPuzzle, poleRegressionSolution, "pole");
+console.log("pole regression", formatRating(poleRegressionRated.rating, poleRegressionRated.score));
+if (poleRegressionRated.rating !== "Extreme" || poleRegressionRated.score !== 2484) {
+  throw new Error("pole regression should rate Extreme (2484), got " + formatRating(poleRegressionRated.rating, poleRegressionRated.score));
+}
+const poleStartSteps = poleRegressionRated.walkthrough.filter((step) => step.technique === "Pole Position Start");
+if (poleStartSteps.length !== 1) {
+  throw new Error("Pole Position Start should occur exactly once, got " + poleStartSteps.length);
+}
+const poleStartRemoved = poleStartSteps[0].removed
+  .map((item) => [item.cell, item.digit])
+  .sort((a, b) => a[0] - b[0]);
+const expectedPoleStart = [[1, 1], [2, 1], [9, 1], [10, 1], [18, 1]];
+if (JSON.stringify(poleStartRemoved) !== JSON.stringify(expectedPoleStart)) {
+  throw new Error("Pole Position Start removals mismatch: " + JSON.stringify(poleStartRemoved));
+}
+const poleTriplets = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 9, 18], [27, 36, 45], [54, 63, 72]];
+const poleEntropicSteps = poleRegressionRated.walkthrough.filter((step) => step.technique === "Pole Position - Entropic lines");
+if (poleEntropicSteps.length < 1) throw new Error("Pole Position - Entropic lines should occur at least once");
+for (const step of poleEntropicSteps) {
+  const triplet = poleTriplets.find((cells) => step.removed.every((item) => cells.includes(item.cell)));
+  if (!triplet) throw new Error("Entropic lines step removed candidates outside one triplet");
+  for (const item of step.removed) {
+    if (Number(poleRegressionSolution[item.cell]) === item.digit) {
+      throw new Error("Entropic lines removed a solution digit");
+    }
+  }
+}
+for (const [variant, mode] of Object.entries(expectedInternal)) {
+  if (variant === "pole") continue;
+  const rated = g.__rate(gridFromString(poleRegressionPuzzle), gridFromString(poleRegressionSolution), mode, {});
+  if (rated.techniques.includes("Pole Position Start") || rated.techniques.includes("Pole Position - Entropic lines")) {
+    throw new Error(variant + " must not use Pole Position Start or Entropic lines");
+  }
 }
 
 if (!shouldDisplay({ clues: 10, score: 500 }, null)) throw new Error("first board should display");
