@@ -17,7 +17,7 @@ let reported = false;
       const mem = new Uint8Array(instance.exports.memory.buffer);
       const puzzle = mem.slice(instance.exports.puzzle_ptr(), instance.exports.puzzle_ptr() + 81);
       const check = verifyUnique(puzzle);
-      if (!check.ok || check.clues !== clues) return;
+      if (!check.complete || !check.unique || !check.solution || check.clues !== clues) return;
       reported = true;
       parentPort.postMessage({
         type: "found",
