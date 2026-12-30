@@ -192,7 +192,7 @@ const copy = {
     eyebrow: "Classic 16×16",
     title: "Classic 16×16 search",
     lede:
-      "Search for a Classic 16×16 Sudoku with as few givens as possible. Each row, column, and 4×4 box contains the numbers 1 to 16 once. The search keeps going until you press Stop.",
+      "Search for a Classic 16×16 Sudoku with as few givens as possible. Each row, column, and 4×4 box contains the numbers 1 to 16 once. The search evolves puzzles by the sum of squared candidate counts, changes the puzzle and its solution together, and uses a bounded exact check to rescue near-misses. It keeps going until you press Stop.",
     rules:
       "Classic 16×16 rules: each row, column, and 4×4 box contains the numbers 1 to 16 once.",
   },

@@ -195,7 +195,13 @@ function hiddenSingles(state, house) {
         break;
       }
     }
-    if (found < 0 || !assignCell(state, found, digit)) return false;
+    if (found < 0) {
+      let already = false;
+      for (let k = 0; k < 16; k++) if (state.val[cells[k]] === digit) already = true;
+      if (already) continue;
+      return false;
+    }
+    if (!assignCell(state, found, digit)) return false;
   }
   return true;
 }

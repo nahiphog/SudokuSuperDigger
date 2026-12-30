@@ -39,6 +39,8 @@ import {
 } from "./intersection.js";
 
 let stop = false;
+let improvedAt = Date.now();
+let seenBest = 257;
 
 function post(msg) {
   self.postMessage(msg);
@@ -98,9 +100,17 @@ async function loadWasm(variant, onBreakthrough) {
   const imports = {
     env: {
       host_now_ms: () => Date.now(),
-      host_should_stop: () => (stop ? 1 : 0),
+      host_should_stop: () => {
+        if (stop) return 1;
+        if (variant === "classic-16" && Date.now() - improvedAt >= 20 * 60 * 1000) return 1;
+        return 0;
+      },
       host_progress: () => {},
       host_breakthrough: (clues) => {
+        if (clues < seenBest) {
+          seenBest = clues;
+          improvedAt = Date.now();
+        }
         onBreakthrough(instance, clues);
       },
     },
@@ -153,6 +163,8 @@ function writeSeed(instance, seedSolution, seedPuzzle) {
 
 async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   stop = false;
+  improvedAt = Date.now();
+  seenBest = 257;
   let instance;
   const gattai = variant === "gattai";
   const rectangle = variant === "gattai-rectangle";
@@ -237,11 +249,25 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   writeSeed(instance, seedSolution, seedPuzzle);
 
   const value = BigInt(seed);
-  instance.exports.run_search(
-    Number(value & 0xffffffffn),
-    Number((value >> 32n) & 0xffffffffn),
-    tid
-  );
+  let slice = 0;
+  while (!stop) {
+    const sliceSeed = value + BigInt(slice) * 0x9e3779b97f4a7c15n;
+    instance.exports.run_search(
+      Number(sliceSeed & 0xffffffffn),
+      Number((sliceSeed >> 32n) & 0xffffffffn),
+      tid
+    );
+    if (stop || !classic16) break;
+    const clues = instance.exports.best_clues();
+    // A lineage that has sat above 61 clues for about 20 minutes is restarted.
+    // A 59-61 result is continued, because a fresh lineage is less useful there.
+    if (Date.now() - improvedAt >= 20 * 60 * 1000 && clues > 61 && instance.exports.reset_search_state) {
+      instance.exports.reset_search_state();
+      seenBest = 257;
+    }
+    improvedAt = Date.now();
+    slice++;
+  }
   post({ type: "stopped", best: instance.exports.best_clues() });
 }
 
