@@ -14,22 +14,37 @@
   <body>
     <header class="top">
       <p class="eyebrow" id="eyebrow">Classic 9×9</p>
-      <h1>Sudoku Super digger</h1>
-      <p class="lede" id="lede">
-        Search for a classic Sudoku with as few givens as possible. The search
-        keeps going until you press Stop, and every better puzzle is checked for
-        a unique solution before it is shown.
-      </p>
+      <div class="top-row">
+        <h1>Sudoku Super digger</h1>
+        <button type="button" class="about-button" id="about-button" aria-haspopup="dialog" aria-controls="about-dialog">About</button>
+      </div>
     </header>
+
+    <dialog class="about-dialog" id="about-dialog" aria-labelledby="about-title">
+      <div class="about-panel">
+        <div class="about-head">
+          <h2 id="about-title">About</h2>
+          <button type="button" class="about-close" id="about-close" aria-label="Close">×</button>
+        </div>
+        <p class="lede" id="lede">
+          Search for a classic Sudoku with as few givens as possible. The search
+          keeps going until you press Stop, and every better puzzle is checked for
+          a unique solution before it is shown.
+        </p>
+      </div>
+    </dialog>
 
     <main>
       <article class="card">
         <div class="card-head">
           <h2 class="card-title" id="search-title">Classic search</h2>
         </div>
-        <p class="rules" id="rules">
-          Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.
-        </p>
+        <div class="rules-block">
+          <button type="button" class="rules-toggle" id="rules-toggle" aria-expanded="false" aria-controls="rules">Show rules ▾</button>
+          <p class="rules" id="rules" hidden>
+            Normal Sudoku rules: each row, column, and 3×3 box contains the digits 1 to 9 once.
+          </p>
+        </div>
         <div class="variant-picker">
           <label class="variant-label" for="variant-select">Variant</label>
           <select id="variant-select" class="variant-select" aria-label="Sudoku variant">

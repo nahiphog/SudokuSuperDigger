@@ -40,7 +40,101 @@ main {
 }
 
 .top {
-  padding: 36px 0 8px;
+  padding: 16px 0 8px;
+}
+
+.top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.top-row h1 {
+  min-width: 0;
+}
+
+.about-button,
+.rules-toggle,
+.about-close {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+
+.about-button {
+  flex: 0 0 auto;
+  padding: 0.38rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.about-button:focus,
+.rules-toggle:focus,
+.about-close:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.about-dialog {
+  width: min(28rem, calc(100% - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.about-dialog::backdrop {
+  background: rgba(29, 25, 20, 0.38);
+}
+
+.about-panel {
+  padding: 14px 16px 16px;
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.about-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+.about-close {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.rules-block {
+  margin: 0 0 12px;
+}
+
+.rules-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .eyebrow {
@@ -54,9 +148,10 @@ main {
 
 h1 {
   margin: 0;
-  font-size: clamp(2.4rem, 6vw, 4rem);
+  font-size: clamp(1.7rem, 5.4vw, 3.1rem);
   font-weight: 600;
   letter-spacing: -0.03em;
+  line-height: 1.05;
 }
 
 .lede,
@@ -72,10 +167,11 @@ footer,
 }
 
 .lede {
+  margin: 0;
   max-width: 40rem;
   color: var(--muted);
   line-height: 1.5;
-  font-size: 1.05rem;
+  font-size: 0.98rem;
 }
 
 .variant-picker {
@@ -139,7 +235,7 @@ footer,
 }
 
 .rules {
-  margin: 0 0 14px;
+  margin: 8px 0 0;
   color: var(--muted);
   line-height: 1.45;
 }
@@ -737,7 +833,11 @@ footer {
 
 @media (max-width: 560px) {
   .top {
-    padding-top: 24px;
+    padding-top: 12px;
+  }
+
+  h1 {
+    font-size: 1.55rem;
   }
 
   .card {

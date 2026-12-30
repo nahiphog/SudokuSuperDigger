@@ -119,6 +119,45 @@ const panel = {
 const variantSelect = document.getElementById("variant-select");
 const lede = document.getElementById("lede");
 const eyebrow = document.getElementById("eyebrow");
+const aboutButton = document.getElementById("about-button");
+const aboutDialog = document.getElementById("about-dialog");
+const aboutClose = document.getElementById("about-close");
+const rulesToggle = document.getElementById("rules-toggle");
+const RULES_OPEN_KEY = "seventeen-rules-open";
+
+function readRulesOpen() {
+  try {
+    return localStorage.getItem(RULES_OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeRulesOpen(open) {
+  try {
+    localStorage.setItem(RULES_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // Ignore storage failures and keep the in-page choice.
+  }
+}
+
+function setRulesOpen(open) {
+  panel.rules.hidden = !open;
+  rulesToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  rulesToggle.textContent = open ? "Hide rules ▴" : "Show rules ▾";
+}
+
+function openAbout() {
+  if (typeof aboutDialog.showModal === "function") aboutDialog.showModal();
+  else aboutDialog.setAttribute("open", "");
+  aboutClose.focus();
+}
+
+function closeAbout() {
+  if (typeof aboutDialog.close === "function") aboutDialog.close();
+  else aboutDialog.removeAttribute("open");
+  aboutButton.focus();
+}
 
 let variant = "classic";
 let seedCells = new Uint8Array(81);
@@ -1392,5 +1431,29 @@ variantSelect.addEventListener("change", () => {
   showVariant(variantSelect.value);
 });
 
+aboutButton.addEventListener("click", () => {
+  openAbout();
+});
+
+aboutClose.addEventListener("click", () => {
+  closeAbout();
+});
+
+aboutDialog.addEventListener("click", (event) => {
+  if (event.target === aboutDialog) closeAbout();
+});
+
+aboutDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closeAbout();
+});
+
+rulesToggle.addEventListener("click", () => {
+  const open = panel.rules.hidden;
+  setRulesOpen(open);
+  writeRulesOpen(open);
+});
+
 panel.stop.disabled = true;
+setRulesOpen(readRulesOpen());
 showVariant("classic");

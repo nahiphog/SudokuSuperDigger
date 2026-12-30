@@ -38,6 +38,14 @@ const expected = [
 if (html.includes("data-variant=")) throw new Error("variant buttons should be replaced by the dropdown");
 if (!html.includes('id="variant-select"')) throw new Error("variant dropdown is missing");
 if (!html.includes('for="variant-select"')) throw new Error("variant dropdown label is missing");
+if (!html.includes('id="about-button"')) throw new Error("about button is missing");
+if (!html.includes('id="about-dialog"')) throw new Error("about dialog is missing");
+if (!html.includes('id="rules-toggle"')) throw new Error("rules toggle is missing");
+if (!html.includes('id="rules" hidden')) throw new Error("variant rules should start hidden");
+const header = html.slice(html.indexOf('<header class="top">'), html.indexOf("</header>"));
+if (header.includes('class="lede"') || header.includes("Search for a classic Sudoku")) {
+  throw new Error("intro paragraph should not stay in the header");
+}
 
 const groups = [...html.matchAll(/<optgroup label="([^"]+)">/g)].map((match) => match[1]);
 const expectedGroups = [
