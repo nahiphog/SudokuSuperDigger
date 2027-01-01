@@ -35,6 +35,11 @@ const expected = [
   "intersection_sum",
   "intersection_product",
   "intersection_pencilmark",
+  "sandwich",
+  "edge-difference",
+  "skyscraper",
+  "x-sums",
+  "sum-before-nine",
 ];
 
 if (html.includes("data-variant=")) throw new Error("variant buttons should be replaced by the dropdown");
@@ -58,13 +63,14 @@ const expectedGroups = [
   "Regions &amp; Overlapping",
   "Miscellaneous",
   "Intersection",
+  "Edges",
 ];
 if (groups.join("|") !== expectedGroups.join("|")) {
   throw new Error("variant groups mismatch: " + groups.join(", "));
 }
 
 const values = [...html.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
-if (values.length !== 33) throw new Error("expected 33 variants, got " + values.length);
+if (values.length !== 38) throw new Error("expected 38 variants, got " + values.length);
 if (new Set(values).size !== values.length) throw new Error("duplicate variant options");
 if (values.join("|") !== expected.join("|")) throw new Error("variant list mismatch: " + values.join(", "));
 

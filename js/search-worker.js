@@ -47,6 +47,7 @@ import {
   pencilmarkStringToPuzzle,
   verifyPencilmark,
 } from "./pencilmark.js";
+import { isEdgesVariant, runEdgesSearch } from "./edges.js";
 
 let stop = false;
 let improvedAt = Date.now();
@@ -179,6 +180,29 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   stop = false;
   improvedAt = Date.now();
   seenBest = 257;
+  if (isEdgesVariant(variant)) {
+    let best = 81 + 36;
+    const mixed = (BigInt(seed) + BigInt(tid || 1) * 0x9e3779b97f4a7c15n).toString();
+    await runEdgesSearch({
+      variant,
+      seed: mixed,
+      shouldStop: () => stop,
+      seedSolution,
+      seedPuzzle,
+      onPuzzle: (found) => {
+        if (stop || found.clues > best) return;
+        best = found.clues;
+        post({
+          type: "puzzle",
+          clues: found.clues,
+          puzzle: found.puzzle,
+          solution: found.solution,
+        });
+      },
+    });
+    post({ type: "stopped", best });
+    return;
+  }
   let instance;
   const gattai = variant === "gattai";
   const rectangle = variant === "gattai-rectangle";

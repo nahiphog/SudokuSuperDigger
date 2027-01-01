@@ -34,6 +34,11 @@ export const RATING_MODE = {
   pencilmark: "pencilmark-2",
   "pencilmark-2": "pencilmark-2",
   "pencilmark-3": "pencilmark-3",
+  sandwich: "sandwich",
+  "edge-difference": "edge-difference",
+  skyscraper: "skyscraper",
+  "x-sums": "x-sums",
+  "sum-before-nine": "sum-before-nine",
 };
 
 export function ratingMode(variant) {

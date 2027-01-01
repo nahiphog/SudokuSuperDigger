@@ -22,4 +22,5 @@ run("classic16.mjs");
 run("disjoint-grids.mjs");
 run("intersection.mjs");
 run("pencilmark.mjs");
+run("edges.mjs");
 run("wasm-generate.mjs", ["4", "180000", "1357911"]);

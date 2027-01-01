@@ -55,6 +55,14 @@ import {
   solvePencilmark,
   verifyPencilmark,
 } from "./pencilmark.js";
+import {
+  countEdges,
+  edgesSolutionFits,
+  edgesSolutionGrid,
+  edgesStringToPuzzle,
+  isEdgesVariant,
+  solveEdges,
+} from "./edges.js";
 
 export function startingGridLength(variant) {
   if (variant === "classic-16") return 256;
@@ -226,6 +234,37 @@ export function analyzeStartingGrid(variant, raw) {
       kind: "multiple",
       puzzle,
       solution: solved.solution,
+      uniquePuzzle: null,
+      note: "Multiple completions — seeding from one valid solution",
+    };
+  }
+  if (isEdgesVariant(variant)) {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+    const completed = edgesSolutionGrid(text);
+    if (completed) {
+      if (!edgesSolutionFits({ grid: new Uint8Array(81), clues: new Int16Array(36).fill(-1) }, completed, variant)) {
+        fail("This completed grid violates the selected variant's constraints.");
+      }
+      return { kind: "complete", puzzle: completed, solution: completed, uniquePuzzle: null, note: "" };
+    }
+    let puzzle;
+    try {
+      puzzle = edgesStringToPuzzle(text, variant);
+    } catch (err) {
+      fail(err && err.message ? err.message : "Edges starting grid could not be read.");
+    }
+    const found = countEdges(puzzle.grid, puzzle.clues, variant, 2);
+    if (!found.solutions || !found.solution) {
+      fail("This grid has no valid completion under the selected variant.");
+    }
+    if (found.solutions === 1) {
+      return { kind: "unique", puzzle, solution: found.solution, uniquePuzzle: puzzle, note: "" };
+    }
+    return {
+      kind: "multiple",
+      puzzle,
+      solution: found.solution || solveEdges(puzzle, variant),
       uniquePuzzle: null,
       note: "Multiple completions — seeding from one valid solution",
     };

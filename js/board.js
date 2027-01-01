@@ -360,6 +360,93 @@ export function renderPencilmarkPuzzleGrid(gridEl, puzzle) {
   fillPencilmarkGrid(gridEl, puzzle, null, -1);
 }
 
+function edgesClueLabel(value) {
+  return value >= 0 ? String(value) : "";
+}
+
+function fillEdgesBoard(gridEl, puzzle, solution, variant, selected, editable) {
+  const four = variant === "skyscraper" || variant === "x-sums" || variant === "sum-before-nine";
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended", "intersection", "pencilmark");
+  gridEl.classList.add("edges");
+  gridEl.replaceChildren();
+  const board = document.createElement("div");
+  board.className = four ? "edges-board" : "edges-board two-sided";
+
+  const clueCell = (index, value) => {
+    const clue = document.createElement("span");
+    clue.className = "edges-clue";
+    clue.dataset.index = String(81 + index);
+    clue.setAttribute("role", "gridcell");
+    clue.textContent = edgesClueLabel(value);
+    if (editable && selected === 81 + index) clue.classList.add("selected");
+    if (editable) clue.classList.add("editable");
+    return clue;
+  };
+
+  const top = document.createElement("div");
+  top.className = "edges-top";
+  top.appendChild(document.createElement("span"));
+  for (let i = 0; i < 9; i++) top.appendChild(clueCell(9 + i, puzzle.clues[9 + i]));
+  if (four) top.appendChild(document.createElement("span"));
+  board.appendChild(top);
+
+  const mid = document.createElement("div");
+  mid.className = "edges-mid";
+  const left = document.createElement("div");
+  left.className = "edges-side";
+  for (let i = 0; i < 9; i++) left.appendChild(clueCell(i, puzzle.clues[i]));
+  mid.appendChild(left);
+
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  for (let i = 0; i < 81; i++) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.dataset.index = String(i);
+    cell.setAttribute("role", "gridcell");
+    if (solution) {
+      cell.textContent = String(solution[i]);
+      cell.classList.add(puzzle.grid[i] ? "given" : "filled");
+    } else if (puzzle.grid[i]) {
+      cell.textContent = String(puzzle.grid[i]);
+      cell.classList.add("given");
+    }
+    if (editable && selected === i) cell.classList.add("selected");
+    grid.appendChild(cell);
+  }
+  mid.appendChild(grid);
+
+  if (four) {
+    const right = document.createElement("div");
+    right.className = "edges-side";
+    for (let i = 0; i < 9; i++) right.appendChild(clueCell(18 + i, puzzle.clues[18 + i]));
+    mid.appendChild(right);
+  }
+  board.appendChild(mid);
+
+  if (four) {
+    const bottom = document.createElement("div");
+    bottom.className = "edges-bottom";
+    bottom.appendChild(document.createElement("span"));
+    for (let i = 0; i < 9; i++) bottom.appendChild(clueCell(27 + i, puzzle.clues[27 + i]));
+    bottom.appendChild(document.createElement("span"));
+    board.appendChild(bottom);
+  }
+  gridEl.appendChild(board);
+}
+
+export function renderEdgesPuzzleGrid(gridEl, puzzle, variant) {
+  fillEdgesBoard(gridEl, puzzle, null, variant, -1, false);
+}
+
+export function renderEdgesSolutionGrid(gridEl, puzzle, solution, variant) {
+  fillEdgesBoard(gridEl, puzzle, solution, variant, -1, false);
+}
+
+export function renderEdgesSeedGrid(gridEl, puzzle, variant, selected) {
+  fillEdgesBoard(gridEl, puzzle, null, variant, selected, true);
+}
+
 export function renderPencilmarkSolutionGrid(gridEl, puzzle, solution) {
   fillPencilmarkGrid(gridEl, puzzle, solution, -1);
 }
@@ -381,6 +468,7 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   gridEl.classList.toggle("extended", extended);
   gridEl.classList.toggle("intersection", intersection || pencilmark);
   gridEl.classList.toggle("pencilmark", pencilmark);
+  gridEl.classList.toggle("edges", variant === "sandwich" || variant === "edge-difference" || variant === "skyscraper" || variant === "x-sums" || variant === "sum-before-nine");
   gridEl.classList.toggle("seed-pair", disjoint);
   gridEl.classList.toggle("grid", !disjoint);
   gridEl.replaceChildren();
@@ -417,6 +505,10 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
   }
   if (pencilmark) {
     fillPencilmarkGrid(gridEl, puzzle, null, selected);
+    return;
+  }
+  if (variant === "sandwich" || variant === "edge-difference" || variant === "skyscraper" || variant === "x-sums" || variant === "sum-before-nine") {
+    renderEdgesSeedGrid(gridEl, puzzle, variant, selected);
     return;
   }
   if (eitherOr) {
@@ -456,7 +548,7 @@ export function renderSeedGrid(gridEl, puzzle, variant, selected) {
 }
 
 export function renderPuzzleGrid(gridEl, puzzle, marked) {
-  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended", "intersection", "pencilmark", "edges");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -473,7 +565,7 @@ export function renderPuzzleGrid(gridEl, puzzle, marked) {
 }
 
 export function renderSolutionGrid(gridEl, puzzle, solution, marked) {
-  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended");
+  gridEl.classList.remove("gattai", "rectangle", "classic16", "either-or", "extended", "intersection", "pencilmark", "edges");
   gridEl.replaceChildren();
   for (let i = 0; i < 81; i++) {
     const cell = document.createElement("div");
@@ -1090,6 +1182,89 @@ function drawPencilmarkGrid(ctx, puzzle, solution, originX, originY, size) {
   }
 }
 
+function edgesTitleFor(kind) {
+  return kind === "sandwich" ? "Sandwich" : kind === "edge-difference" ? "Edge difference" : kind === "skyscraper" ? "Skyscraper" : kind === "x-sums" ? "X-sums" : "Sum before nine";
+}
+
+function drawEdgesBoard(ctx, puzzle, solution, variant, originX, originY, size) {
+  const four = variant === "skyscraper" || variant === "x-sums" || variant === "sum-before-nine";
+  const margin = Math.round(size * 0.08);
+  const gridSize = size - margin * (four ? 2 : 1) - (four ? 0 : margin);
+  const gridX = originX + margin;
+  const gridY = originY + margin;
+  const cell = gridSize / 9;
+  ctx.fillStyle = "#1d1914";
+  ctx.font = `700 ${Math.round(cell * 0.28)}px "Avenir Next", "Segoe UI", sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i < 9; i++) {
+    if (puzzle.clues[9 + i] >= 0) ctx.fillText(String(puzzle.clues[9 + i]), gridX + i * cell + cell / 2, originY + margin / 2);
+    if (puzzle.clues[i] >= 0) ctx.fillText(String(puzzle.clues[i]), originX + margin / 2, gridY + i * cell + cell / 2);
+    if (four && puzzle.clues[18 + i] >= 0) ctx.fillText(String(puzzle.clues[18 + i]), gridX + gridSize + margin / 2, gridY + i * cell + cell / 2);
+    if (four && puzzle.clues[27 + i] >= 0) ctx.fillText(String(puzzle.clues[27 + i]), gridX + i * cell + cell / 2, gridY + gridSize + margin / 2);
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(gridX, gridY, gridSize, gridSize);
+  ctx.strokeStyle = "#1d1914";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(gridX + 1.5, gridY + 1.5, gridSize - 3, gridSize - 3);
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0;
+    const c = i % 9;
+    const x = gridX + c * cell;
+    const y = gridY + r * cell;
+    ctx.strokeStyle = c % 3 === 2 && c !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = c % 3 === 2 && c !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x + cell, y);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    ctx.strokeStyle = r % 3 === 2 && r !== 8 ? "#1d1914" : "#e4dccf";
+    ctx.lineWidth = r % 3 === 2 && r !== 8 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + cell);
+    ctx.lineTo(x + cell, y + cell);
+    ctx.stroke();
+    if (solution) {
+      ctx.fillStyle = puzzle.grid[i] ? "#1d1914" : "#1d4ed8";
+      ctx.font = `${puzzle.grid[i] ? 700 : 500} ${Math.round(cell * 0.48)}px "Avenir Next", "Segoe UI", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(solution[i]), x + cell / 2, y + cell / 2 + 1);
+    } else if (puzzle.grid[i]) {
+      ctx.fillStyle = "#1d1914";
+      ctx.font = `700 ${Math.round(cell * 0.48)}px "Avenir Next", "Segoe UI", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(puzzle.grid[i]), x + cell / 2, y + cell / 2 + 1);
+    }
+  }
+}
+
+export function edgesPngBlob(puzzle, solution, variant) {
+  const size = 540;
+  const pad = 28;
+  const gap = 28;
+  const header = 36;
+  const title = edgesTitleFor(variant);
+  const canvas = document.createElement("canvas");
+  canvas.width = pad * 2 + size * 2 + gap;
+  canvas.height = pad * 2 + header + size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fffdf8";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaption(ctx, `${title} puzzle`, pad, pad + 12, size);
+  drawCaption(ctx, `${title} solution`, pad + size + gap, pad + 12, size);
+  drawEdgesBoard(ctx, puzzle, null, variant, pad, pad + header, size);
+  drawEdgesBoard(ctx, puzzle, solution, variant, pad + size + gap, pad + header, size);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Could not render the grid image"));
+    }, "image/png");
+  });
+}
+
 export function pencilmarkPngBlob(puzzle, solution, title) {
   const size = 540;
   const pad = 28;
@@ -1150,6 +1325,8 @@ export async function copyGridImage(puzzle, solution, marked, filename, kind) {
               ? intersectionPngBlob(puzzle, solution, kind === "intersection_sum" ? "Intersection Sums" : kind === "intersection_product" ? "Intersection Products" : "Intersection Pencilmarks")
             : kind === "pencilmark" || kind === "pencilmark-2" || kind === "pencilmark-3"
               ? pencilmarkPngBlob(puzzle, solution, kind === "pencilmark-3" ? "Pencilmark 3" : "Pencilmark 2")
+            : kind === "sandwich" || kind === "edge-difference" || kind === "skyscraper" || kind === "x-sums" || kind === "sum-before-nine"
+              ? edgesPngBlob(puzzle, solution, kind)
             : kind === "rectangle"
               ? rectPngBlob(puzzle, solution)
               : kind === "slide" || kind === true
