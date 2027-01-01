@@ -31,9 +31,10 @@
             <p>
               Kakuro by Noggleworks. Fill each white cell with a digit from 1 to 9.
               Each across or down run adds up to its clue, and a digit cannot repeat in a run.
-              Black cells are blocked. This walkthrough uses combinations, singles, subsets,
-              run permutations, sum differences and forcing chains. A forcing chain assumes one
-              candidate and shows the contradiction that rules it out.
+              Black cells are blocked. This walkthrough uses combinations, singles, naked and hidden subsets,
+              locked candidates, run permutations, sum differences, cage splits, fish, Kraken sums and short chains.
+              A forcing chain is used only when every branch agrees. A trial step is used only after those techniques stall,
+              and it shows the contradiction from one assumption.
             </p>
             <p>
               Source:
@@ -59,6 +60,7 @@
 
         <p class="kakuro-technique" id="technique"></p>
         <p class="kakuro-explanation" id="explanation">The empty puzzle. Use Next to begin.</p>
+        <p class="kakuro-note" id="trial-note" hidden></p>
 
         <div class="kakuro-scroll" id="board-scroll">
           <div class="kakuro-board" id="board" role="grid" aria-label="Kakuro board"></div>

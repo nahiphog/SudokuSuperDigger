@@ -163,5 +163,8 @@ if (!response.ok) {
   const trials = document.createElement("li");
   trials.textContent = `Trial-and-error steps: ${data.summary.trialSteps}`;
   summaryList.append(trials);
+  const note = document.getElementById("trial-note");
+  note.hidden = false;
+  note.textContent = `Trial steps: ${data.summary.previousTrialSteps} → ${data.summary.trialSteps}.`;
   render();
 }

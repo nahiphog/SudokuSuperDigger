@@ -49,5 +49,9 @@ for (const run of walkthrough.runs) {
 }
 
 assert(walkthrough.summary.steps === walkthrough.steps.length, "summary step count is wrong");
-assert(walkthrough.summary.trialSteps === 0, "unexpected trial steps");
-console.log("kakuro walkthrough ok", walkthrough.summary.steps, "steps", walkthrough.summary.forcingChains, "forcing chains");
+const trialSteps = walkthrough.steps.filter((step) => step.technique === "Trial (contradiction)").length;
+assert(walkthrough.summary.trialSteps === trialSteps, "trial step count is wrong");
+assert(walkthrough.summary.previousTrialSteps === 45, "before/after trial count is missing");
+assert(!walkthrough.steps.some((step) => step.technique === "Forcing chain" && step.explanation.startsWith("Assume ")), "a single-assumption step is still labelled as a forcing chain");
+assert(html.includes('id="trial-note"'), "before/after note is missing");
+console.log("kakuro walkthrough ok", walkthrough.summary.steps, "steps", trialSteps, "trials");

@@ -920,6 +920,11 @@ footer {
   line-height: 1.45;
 }
 
+.kakuro-note {
+  margin: -4px 0 12px;
+  color: var(--muted);
+}
+
 .kakuro-scroll {
   overflow: auto;
   max-width: 100%;
