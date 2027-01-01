@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Sum of All Christmases · Sudoku Super digger</title>
+    <meta
+      name="description"
+      content="A step-by-step logical walkthrough of the Kakuro The Sum of All Christmases by Noggleworks."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="kakuro-page">
+    <header class="top">
+      <p class="eyebrow">Kakuro</p>
+      <div class="top-row">
+        <h1>Sudoku Super digger</h1>
+        <a class="about-button" href="index.html">Puzzles</a>
+      </div>
+    </header>
+
+    <main>
+      <article class="card">
+        <div class="card-head">
+          <h2 class="card-title">The Sum of All Christmases</h2>
+        </div>
+        <div class="rules-block">
+          <button type="button" class="rules-toggle" id="rules-toggle" aria-expanded="false" aria-controls="rules">Show rules ▾</button>
+          <div class="rules" id="rules" hidden>
+            <p>
+              Kakuro by Noggleworks. Fill each white cell with a digit from 1 to 9.
+              Each across or down run adds up to its clue, and a digit cannot repeat in a run.
+              Black cells are blocked. This walkthrough uses combinations, singles, subsets,
+              run permutations, sum differences and forcing chains. A forcing chain assumes one
+              candidate and shows the contradiction that rules it out.
+            </p>
+            <p>
+              Source:
+              <a href="https://forum.ukpuzzles.org/viewtopic.php?t=2912">UK Puzzles forum</a>.
+            </p>
+          </div>
+        </div>
+
+        <p class="status" id="load-status" role="status">Loading the walkthrough…</p>
+
+        <div class="kakuro-controls" id="controls" hidden>
+          <div class="kakuro-buttons">
+            <button type="button" class="btn btn-secondary" id="first-button">First</button>
+            <button type="button" class="btn btn-secondary" id="prev-button">Prev</button>
+            <button type="button" class="btn btn-secondary" id="next-button">Next</button>
+            <button type="button" class="btn btn-secondary" id="last-button">Last</button>
+          </div>
+          <label class="kakuro-slider-label" for="step-slider">
+            Step <span id="step-label">0</span> of <span id="step-total">0</span>
+          </label>
+          <input id="step-slider" class="kakuro-slider" type="range" min="0" max="0" value="0" />
+        </div>
+
+        <p class="kakuro-technique" id="technique"></p>
+        <p class="kakuro-explanation" id="explanation">The empty puzzle. Use Next to begin.</p>
+
+        <div class="kakuro-scroll" id="board-scroll">
+          <div class="kakuro-board" id="board" role="grid" aria-label="Kakuro board"></div>
+        </div>
+
+        <section class="kakuro-summary" id="summary" hidden>
+          <h3>Technique summary</h3>
+          <ul id="summary-list"></ul>
+        </section>
+      </article>
+    </main>
+
+    <footer>
+      <p>
+        Every step was checked against the unique solution. A placed digit is blue, and a clue is black.
+      </p>
+    </footer>
+
+    <script type="module" src="js/kakuro.js"></script>
+  </body>
+</html>

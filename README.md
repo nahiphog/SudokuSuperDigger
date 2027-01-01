@@ -2,6 +2,8 @@
 
 A small website that searches for Sudoku puzzles from scratch in the browser.
 
+The Kakuro page, `kakuro.html`, walks through Noggleworks' The Sum of All Christmases one logical step at a time. The steps are precomputed in `data/kakuro/walkthrough.json`.
+
 - **Classic**: normal Sudoku rules.
 - **Classic 16×16**: 16×16 grid. Each row, column, and 4×4 box contains the numbers 1 to 16 once. The board is stored as 256 tokens, shown as 16 rows.
 - **Diagonal**: normal Sudoku rules, and digits may not repeat on either main diagonal.

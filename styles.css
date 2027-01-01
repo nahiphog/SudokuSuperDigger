@@ -867,3 +867,178 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+
+.kakuro-link {
+  margin: 10px 0 0;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 0.92rem;
+}
+
+.kakuro-link a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.kakuro-controls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 12px 0;
+  padding: 10px 0;
+  background: var(--card);
+}
+
+.kakuro-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kakuro-buttons .btn {
+  width: auto;
+  flex: 1 1 4.5rem;
+}
+
+.kakuro-slider-label {
+  display: block;
+  margin: 10px 0 6px;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 0.92rem;
+}
+
+.kakuro-slider {
+  width: 100%;
+}
+
+.kakuro-technique {
+  margin: 8px 0 4px;
+  font-weight: 700;
+}
+
+.kakuro-explanation {
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.kakuro-scroll {
+  overflow: auto;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  background: #fff;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kakuro-board {
+  --k-cell: 36px;
+  display: grid;
+  width: max-content;
+  background: #fff;
+}
+
+.k-cell {
+  width: var(--k-cell);
+  height: var(--k-cell);
+  border-right: 1px solid #cfc6b8;
+  border-bottom: 1px solid #cfc6b8;
+  position: relative;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+}
+
+.k-outside {
+  border-color: transparent;
+  background: transparent;
+}
+
+.k-black {
+  background: #1d1914;
+}
+
+.k-clue {
+  background:
+    linear-gradient(to top right, transparent calc(50% - 0.6px), #1d1914 50%, transparent calc(50% + 0.6px)),
+    #f7f3ea;
+  color: #1d1914;
+}
+
+.k-across,
+.k-down {
+  position: absolute;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.k-across {
+  top: 2px;
+  right: 2px;
+}
+
+.k-down {
+  left: 2px;
+  bottom: 2px;
+}
+
+.k-white {
+  background: #fff;
+}
+
+.k-run {
+  background: #e7f3f1;
+}
+
+.k-hot {
+  outline: 2px solid #c47b12;
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.k-placed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 18px;
+}
+
+.k-marks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  width: 100%;
+  height: 100%;
+  padding: 1px;
+  color: #5e574c;
+  font-size: 8px;
+  line-height: 1;
+  text-align: center;
+}
+
+.kakuro-summary {
+  margin-top: 16px;
+}
+
+.kakuro-summary h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+
+.kakuro-summary ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+@media (min-width: 720px) {
+  .kakuro-board {
+    --k-cell: 38px;
+  }
+
+  .k-across,
+  .k-down {
+    font-size: 11px;
+  }
+
+  .k-marks {
+    font-size: 9px;
+  }
+}

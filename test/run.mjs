@@ -12,6 +12,7 @@ function run(file, args = []) {
 }
 
 run("variant-menu.mjs");
+run("kakuro.mjs");
 run("oracle.mjs");
 run("variant-oracle.mjs");
 run("rating.mjs");
