@@ -21,6 +21,8 @@ import {
   renderDisjointSolutionGrid,
   renderIntersectionPuzzleGrid,
   renderIntersectionSolutionGrid,
+  renderPencilmarkPuzzleGrid,
+  renderPencilmarkSolutionGrid,
   renderSeedGrid,
   renderSolutionGrid,
 } from "./board.js";
@@ -76,6 +78,20 @@ import {
   isIntersectionVariant,
   verifyIntersection,
 } from "./intersection.js";
+import {
+  canonicalVariant,
+  isPencilmarkVariant,
+  pencilmarkClueCount,
+  pencilmarkPuzzleToString,
+  pencilmarkSeedFromString,
+  pencilmarkSeedToString,
+  pencilmarkSize,
+  pencilmarkSolutionGrid,
+  pencilmarkSolutionToString,
+  pencilmarkStringToPuzzle,
+  pencilmarkTitle,
+  verifyPencilmark,
+} from "./pencilmark.js";
 
 const panel = {
   start: document.getElementById("start-button"),
@@ -419,6 +435,22 @@ const copy = {
     rules:
       "Normal Sudoku rules, with no cell givens. A clue in a cell lists the digits of the orthogonally adjacent cells, written in ascending order. The clue cell itself is not included.",
   },
+  "pencilmark-2": {
+    eyebrow: "Miscellaneous",
+    title: "Pencilmark 2 search",
+    lede:
+      "Search for a Pencilmark 2 Sudoku with as few marked cells as possible. Each marked cell holds exactly 2 candidates. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules. A cell is either empty or marked with exactly 2 candidates, and the solution digit must be one of those candidates. The puzzle must have a unique solution under those marks.",
+  },
+  "pencilmark-3": {
+    eyebrow: "Miscellaneous",
+    title: "Pencilmark 3 search",
+    lede:
+      "Search for a Pencilmark 3 Sudoku with as few marked cells as possible. Each marked cell holds exactly 3 candidates. The search keeps going until you press Stop.",
+    rules:
+      "Normal Sudoku rules. A cell is either empty or marked with exactly 3 candidates, and the solution digit must be one of those candidates. The puzzle must have a unique solution under those marks.",
+  },
 };
 
 function isSlide() {
@@ -449,6 +481,10 @@ function isIntersection() {
   return isIntersectionVariant(variant);
 }
 
+function isPencilmark() {
+  return isPencilmarkVariant(variant);
+}
+
 function clueCap() {
   if (isClassic16()) return 256;
   if (isDisjointGrids()) return 162;
@@ -468,7 +504,7 @@ function boardLength() {
 }
 
 function solutionLength() {
-  if (isEitherOr() || isIntersection()) return 81;
+  if (isEitherOr() || isIntersection() || isPencilmark()) return 81;
   return boardLength();
 }
 
@@ -478,6 +514,7 @@ function parseBoard(text) {
   if (isExtended()) return extendedStringToPuzzle(text);
   if (isDisjointGrids()) return disjointGridsStringToPuzzle(text);
   if (isIntersection()) return intersectionStringToPuzzle(text, intersectionMode(variant));
+  if (isPencilmark()) return pencilmarkStringToPuzzle(text, pencilmarkSize(variant));
   if (isSlide()) return gattaiStringToPuzzle(text);
   if (isRect()) return gattaiRectStringToPuzzle(text);
   return stringToPuzzle(text);
@@ -489,6 +526,7 @@ function boardString(puzzle) {
   if (isExtended()) return extendedPuzzleToString(puzzle);
   if (isDisjointGrids()) return disjointGridsPuzzleToString(puzzle);
   if (isIntersection()) return intersectionPuzzleToString(puzzle);
+  if (isPencilmark()) return pencilmarkPuzzleToString(puzzle);
   if (isSlide()) return gattaiPuzzleToString(puzzle);
   if (isRect()) return gattaiRectPuzzleToString(puzzle);
   return puzzleToString(puzzle);
@@ -497,6 +535,7 @@ function boardString(puzzle) {
 function solutionString(solution) {
   if (isEitherOr()) return eitherOrSolutionToString(solution);
   if (isIntersection()) return intersectionSolutionToString(solution);
+  if (isPencilmark()) return pencilmarkSolutionToString(solution);
   return boardString(solution);
 }
 
@@ -506,6 +545,7 @@ function countBoardClues(puzzle) {
   if (isExtended()) return extendedClueCount(puzzle);
   if (isDisjointGrids()) return disjointGridsClueCount(puzzle);
   if (isIntersection()) return intersectionClueCount(puzzle);
+  if (isPencilmark()) return pencilmarkClueCount(puzzle);
   if (isSlide()) return gattaiClueCount(puzzle);
   if (isRect()) return gattaiRectClueCount(puzzle);
   return clueCount(puzzle);
@@ -542,6 +582,7 @@ function verifyPuzzle(puzzle) {
   if (isExtended()) return verifyExtended(puzzle);
   if (isDisjointGrids()) return verifyDisjointGrids(puzzle);
   if (isIntersection()) return verifyIntersection(puzzle, intersectionMode(variant));
+  if (isPencilmark()) return verifyPencilmark(puzzle, pencilmarkSize(variant));
   if (isSlide()) return verifyGattai(puzzle);
   if (isRect()) return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -610,6 +651,12 @@ function showBoard(puzzleStr, check, rating) {
     panel.clueCount.textContent = `${check.clues} clues`;
     panel.puzzleCaption.textContent = `${copy[variant].title.replace(" search", "")} puzzle`;
     panel.solutionCaption.textContent = `${copy[variant].title.replace(" search", "")} solution`;
+  } else if (isPencilmark()) {
+    renderPencilmarkPuzzleGrid(panel.puzzleGrid, puzzle);
+    renderPencilmarkSolutionGrid(panel.solutionGrid, puzzle, check.solution);
+    panel.clueCount.textContent = `${check.clues} marked cells`;
+    panel.puzzleCaption.textContent = `${pencilmarkTitle(variant)} puzzle`;
+    panel.solutionCaption.textContent = `${pencilmarkTitle(variant)} solution`;
   } else if (isDisjointGrids()) {
     renderDisjointPuzzleGrid(panel.puzzleGrid, puzzle, 0);
     renderDisjointPuzzleGrid(panel.puzzleGridB, puzzle, 81);
@@ -636,7 +683,7 @@ function showBoard(puzzleStr, check, rating) {
   panel.difficulty.textContent = formatRating(rating.rating, rating.score);
   panel.puzzleString.textContent = puzzleStr;
   panel.verify.textContent =
-    `Verified on this page: ${check.clues} ${isEitherOr() ? "border clues" : isIntersection() ? "clues" : "givens"}, ${check.solutions} solution, ${formatRating(rating.rating, rating.score)}.`;
+    `Verified on this page: ${check.clues} ${isEitherOr() ? "border clues" : isIntersection() ? "clues" : isPencilmark() ? "marked cells" : "givens"}, ${check.solutions} solution, ${formatRating(rating.rating, rating.score)}.`;
   panel.result.hidden = false;
   renderBreakthroughs();
 }
@@ -662,6 +709,8 @@ function updateSeedPlaceholder() {
       ? "Paste 144 characters for Either Or. Use 1–9 for border clues and 0 for empty borders."
       : isIntersection()
         ? "Paste 81 comma-separated clues. Use 0 for a blank cell."
+      : isPencilmark()
+        ? `Paste 81 comma-separated marks. Use . for an empty cell, or exactly ${pencilmarkSize(variant)} digits in a marked cell. A completed 81-digit solution can also seed the search.`
       : isDisjointGrids()
         ? "Paste 162 characters: Grid A, then Grid B. Use 1–9 for givens and . or 0 for empty cells."
         : `Paste ${length} characters for this variant. Use 1–9 for givens and . or 0 for empty cells.`;
@@ -672,6 +721,8 @@ function updateSeedPlaceholder() {
         ? "Click a border and type 1–9, or paste a 144-character string. Backspace, Delete, 0, or . clears a border."
         : isIntersection()
           ? "Click a cell and type the clue digits, or paste 81 comma-separated clues. Backspace deletes a digit. Delete, 0, or . clears a cell."
+        : isPencilmark()
+          ? `Click a cell and type up to ${pencilmarkSize(variant)} candidate digits, or paste 81 comma-separated marks. Typing a digit again removes it. Backspace, Delete, 0, or . clears a cell.`
         : isExtended()
           ? "Click an active cell and type 1–9, or paste a string. Black boxes cannot be edited. Backspace, Delete, 0, or . clears a cell."
           : isDisjointGrids()
@@ -703,6 +754,7 @@ function seedString() {
   if (isExtended()) return extendedPuzzleToString(seedCells);
   if (isDisjointGrids()) return disjointGridsPuzzleToString(seedCells);
   if (isIntersection()) return intersectionPuzzleToString(seedCells);
+  if (isPencilmark()) return pencilmarkSeedToString(seedCells);
   let text = "";
   for (let i = 0; i < seedCells.length; i++) text += seedCells[i] ? String(seedCells[i]) : ".";
   return text;
@@ -723,7 +775,7 @@ function writeSeedText() {
 }
 
 function emptySeedCells() {
-  return isIntersection() ? new Uint16Array(81) : new Uint8Array(boardLength());
+  return isIntersection() || isPencilmark() ? new Uint16Array(81) : new Uint8Array(boardLength());
 }
 
 function clearSeed() {
@@ -737,7 +789,7 @@ function clearSeed() {
 
 function resetSeedBoard() {
   const length = boardLength();
-  if (seedCells.length !== length || (isIntersection() && !(seedCells instanceof Uint16Array))) {
+  if (seedCells.length !== length || ((isIntersection() || isPencilmark()) && !(seedCells instanceof Uint16Array))) {
     seedCells = emptySeedCells();
     seedSelected = 0;
     writeSeedText();
@@ -771,6 +823,21 @@ function applySeedText(raw) {
       renderSeed();
     } catch {
       // Keep the current cells until the pasted text is a complete clue string.
+    }
+    return;
+  }
+  if (isPencilmark()) {
+    if (!String(raw || "").trim()) {
+      seedCells = new Uint16Array(81);
+      renderSeed();
+      return;
+    }
+    if (pencilmarkSolutionGrid(raw)) return;
+    try {
+      seedCells = pencilmarkSeedFromString(raw, pencilmarkSize(variant));
+      renderSeed();
+    } catch {
+      // Keep the current cells until the pasted text is a complete mark string.
     }
     return;
   }
@@ -1073,7 +1140,7 @@ function updateProgress() {
 function acceptPuzzle(msg) {
   if (settled || pendingStop) return;
   if (typeof msg.puzzle !== "string") return;
-  if (!isClassic16() && !isIntersection() && msg.puzzle.length !== boardLength()) return;
+  if (!isClassic16() && !isIntersection() && !isPencilmark() && msg.puzzle.length !== boardLength()) return;
   let puzzle;
   try {
     puzzle = parseBoard(msg.puzzle);
@@ -1158,7 +1225,7 @@ function startSearch() {
       worker.onerror = () => fail("A search worker failed to start.");
       worker.postMessage({
         type: "start",
-        variant,
+        variant: canonicalVariant(variant),
         seed,
         stream: i + 1,
         seedSolution: starting ? Array.from(starting.solution) : null,
@@ -1187,7 +1254,8 @@ function showVariant(next) {
   }
   searchGen += 1;
   ratingQueue = [];
-  variant = next;
+  variant = canonicalVariant(next);
+  if (!copy[variant]) variant = "classic";
   eyebrow.textContent = copy[variant].eyebrow;
   lede.textContent = copy[variant].lede;
   panel.title.textContent = copy[variant].title;
@@ -1206,6 +1274,7 @@ function showVariant(next) {
   const extended = isExtended();
   const disjoint = isDisjointGrids();
   const intersection = isIntersection();
+  const pencilmark = isPencilmark();
   const wideText = slide || eitherOr || extended;
   panel.stringLabel.textContent = wide
     ? "256-token grid"
@@ -1213,6 +1282,8 @@ function showVariant(next) {
       ? "162-character string"
       : intersection
         ? "81 comma-separated clues"
+      : pencilmark
+        ? `${pencilmarkTitle(variant)} string`
       : wideText
         ? "144-character string"
         : rect
@@ -1224,6 +1295,8 @@ function showVariant(next) {
       ? "Copy 162-char string"
       : intersection
         ? "Copy clue string"
+      : pencilmark
+        ? `Copy ${pencilmarkTitle(variant)} string`
       : wideText
         ? "Copy 144-char string"
         : rect
@@ -1272,8 +1345,10 @@ function showVariant(next) {
   panel.solutionGrid.classList.toggle("either-or", eitherOr);
   panel.puzzleGrid.classList.toggle("extended", extended);
   panel.solutionGrid.classList.toggle("extended", extended);
-  panel.puzzleGrid.classList.toggle("intersection", intersection);
-  panel.solutionGrid.classList.toggle("intersection", intersection);
+  panel.puzzleGrid.classList.toggle("intersection", intersection || pencilmark);
+  panel.solutionGrid.classList.toggle("intersection", intersection || pencilmark);
+  panel.puzzleGrid.classList.toggle("pencilmark", pencilmark);
+  panel.solutionGrid.classList.toggle("pencilmark", pencilmark);
   panel.puzzleString.classList.toggle("token-grid", wide);
   updateSeedPlaceholder();
   panel.seedError.textContent = "";
@@ -1288,9 +1363,15 @@ panel.seedClear.addEventListener("click", () => {
   clearSeed();
   panel.seedGrid.focus();
 });
-panel.seedInput.addEventListener("input", () => {
+  panel.seedInput.addEventListener("input", () => {
   if (seedSyncing || searching) return;
   applySeedText(panel.seedInput.value);
+});
+panel.seedInput.addEventListener("change", () => {
+  if (seedSyncing || searching || !isPencilmark()) return;
+  if (!pencilmarkSolutionGrid(panel.seedInput.value)) return;
+  seedCells = new Uint16Array(81);
+  renderSeed();
 });
 panel.seedGrid.addEventListener("click", (event) => {
   if (searching) return;
@@ -1308,6 +1389,23 @@ panel.seedGrid.addEventListener("keydown", (event) => {
   if (isClassic16() && seedAwaitingOnes && event.key >= "0" && event.key <= "6" && seedCells[seedSelected] === 1) {
     event.preventDefault();
     editSeedCell(10 + (event.key.charCodeAt(0) - 48));
+    return;
+  }
+  if (isPencilmark() && event.key >= "1" && event.key <= "9") {
+    event.preventDefault();
+    const digit = event.key.charCodeAt(0) - 48;
+    const bit = 1 << (digit - 1);
+    const current = seedCells[seedSelected] || 0;
+    if (current & bit) editSeedCell(current & ~bit);
+    else {
+      let count = 0;
+      let bits = current;
+      while (bits) {
+        count++;
+        bits &= bits - 1;
+      }
+      if (count < pencilmarkSize(variant)) editSeedCell(current | bit);
+    }
     return;
   }
   if (isIntersection() && event.key >= "0" && event.key <= "9") {
@@ -1384,7 +1482,7 @@ panel.copyImage.addEventListener("click", async () => {
   try {
     const result = await copyGridImage(
       panel.puzzle,
-      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() || isDisjointGrids() || isIntersection() ? panel.solution : null,
+      isSlide() || isRect() || isClassic16() || isEitherOr() || isExtended() || isDisjointGrids() || isIntersection() || isPencilmark() ? panel.solution : null,
       markDiagonals(),
       isClassic16()
         ? "classic-16.png"
@@ -1395,6 +1493,8 @@ panel.copyImage.addEventListener("click", async () => {
             : isDisjointGrids()
               ? "disjoint-grids.png"
               : isIntersection()
+                ? `${variant}.png`
+              : isPencilmark()
                 ? `${variant}.png`
               : isSlide()
                 ? "gattai-slide.png"
@@ -1410,6 +1510,8 @@ panel.copyImage.addEventListener("click", async () => {
             : isDisjointGrids()
               ? "disjoint-grids"
               : isIntersection()
+                ? variant
+              : isPencilmark()
                 ? variant
               : isSlide()
                 ? "slide"

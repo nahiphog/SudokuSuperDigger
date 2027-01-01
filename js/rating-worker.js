@@ -8,7 +8,8 @@ importScripts(
   "./rating/either-or-rater.js",
   "./rating/extended-rater.js",
   "./rating/disjoint-grids-rater.js",
-  "./rating/intersection-rater.js"
+  "./rating/intersection-rater.js",
+  "./rating/pencilmark-rater.js"
 );
 
 function gridFromString(text) {
@@ -35,6 +36,8 @@ self.onmessage = (event) => {
               ? rateDisjointGrids(msg.puzzle, msg.solution)
               : msg.mode === "intersection_sum" || msg.mode === "intersection_product" || msg.mode === "intersection_pencilmark"
                 ? rateIntersection(msg.puzzle, msg.solution, msg.mode === "intersection_sum" ? "sum" : msg.mode === "intersection_product" ? "product" : "pencilmark")
+              : msg.mode === "pencilmark-2" || msg.mode === "pencilmark-3" || msg.mode === "pencilmark"
+                ? ratePencilmark(msg.puzzle, msg.solution)
               : msg.mode === "gattai" || msg.mode === "gattai-rectangle"
               ? rateGattai(msg.puzzle, msg.solution, msg.mode === "gattai-rectangle" ? "rectangle" : "slide")
               : Qt(gridFromString(msg.puzzle), gridFromString(msg.solution), Ft(msg.mode), {});

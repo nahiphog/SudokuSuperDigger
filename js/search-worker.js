@@ -37,6 +37,16 @@ import {
   isIntersectionVariant,
   verifyIntersection,
 } from "./intersection.js";
+import {
+  canonicalVariant,
+  isPencilmarkVariant,
+  pencilmarkClueCount,
+  pencilmarkPuzzleToString,
+  pencilmarkSize,
+  pencilmarkSolutionToString,
+  pencilmarkStringToPuzzle,
+  verifyPencilmark,
+} from "./pencilmark.js";
 
 let stop = false;
 let improvedAt = Date.now();
@@ -47,11 +57,13 @@ function post(msg) {
 }
 
 function wasmFile(variant) {
+  variant = canonicalVariant(variant);
   if (variant === "classic-16") return "search_classic16.wasm";
   if (variant === "either-or") return "search_either_or.wasm";
   if (variant === "extended") return "search_extended.wasm";
   if (variant === "disjoint-grids") return "search_disjoint_grids.wasm";
   if (isIntersectionVariant(variant)) return "search_intersection.wasm";
+  if (isPencilmarkVariant(variant)) return "search_pencilmark.wasm";
   if (variant === "gattai") return "search_gattai.wasm";
   if (variant === "gattai-rectangle") return "search_gattai_rect.wasm";
   if (variant === "diagonal") return "search_diag.wasm";
@@ -79,11 +91,13 @@ function wasmFile(variant) {
 }
 
 function checkPuzzle(variant, puzzle) {
+  variant = canonicalVariant(variant);
   if (variant === "classic-16") return verifyClassic16(puzzle);
   if (variant === "either-or") return verifyEitherOr(puzzle);
   if (variant === "extended") return verifyExtended(puzzle);
   if (variant === "disjoint-grids") return verifyDisjointGrids(puzzle);
   if (isIntersectionVariant(variant)) return verifyIntersection(puzzle, intersectionMode(variant));
+  if (isPencilmarkVariant(variant)) return verifyPencilmark(puzzle, pencilmarkSize(variant));
   if (variant === "gattai") return verifyGattai(puzzle);
   if (variant === "gattai-rectangle") return verifyGattaiRect(puzzle);
   if (variant === "classic") {
@@ -149,7 +163,7 @@ function writeSeed(instance, seedSolution, seedPuzzle) {
   const memory = new Uint8Array(instance.exports.memory.buffer);
   memory.set(seedSolution, instance.exports.seed_solution_ptr());
   if (seedPuzzle) {
-    if (instance.exports.set_clue_mode) {
+    if (instance.exports.set_clue_mode || instance.exports.set_mark_size) {
       const wide = new Uint16Array(instance.exports.memory.buffer);
       wide.set(seedPuzzle, instance.exports.seed_puzzle_ptr() / 2);
     } else {
@@ -172,18 +186,27 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   const eitherOr = variant === "either-or";
   const extended = variant === "extended";
   const disjoint = variant === "disjoint-grids";
+  variant = canonicalVariant(variant);
   const intersection = isIntersectionVariant(variant);
+  const pencilmark = isPencilmarkVariant(variant);
+  const wide = intersection || pencilmark;
   const length = classic16 ? 256 : disjoint ? 162 : gattai || eitherOr || extended ? 144 : rectangle ? 108 : 81;
   let best = classic16 ? 256 : disjoint ? 162 : eitherOr ? 144 : extended ? 108 : gattai ? 126 : rectangle ? 108 : 81;
   let lastText = "";
   instance = await loadWasm(variant, (inst, clues) => {
     if (stop) return;
-    const puzzle = intersection
+    const puzzle = wide
       ? Array.from(new Uint16Array(inst.exports.memory.buffer, inst.exports.puzzle_ptr(), 81))
       : readGrid(inst, inst.exports.puzzle_ptr(), length);
-    const parsed = intersection ? intersectionStringToPuzzle(intersectionPuzzleToString(puzzle), intersectionMode(variant)) : puzzle;
+    const parsed = intersection
+      ? intersectionStringToPuzzle(intersectionPuzzleToString(puzzle), intersectionMode(variant))
+      : pencilmark
+        ? pencilmarkStringToPuzzle(pencilmarkPuzzleToString(puzzle), pencilmarkSize(variant))
+        : puzzle;
     const text = intersection
       ? intersectionPuzzleToString(puzzle)
+      : pencilmark
+        ? pencilmarkPuzzleToString(puzzle)
       : classic16
       ? classic16PuzzleToString(puzzle)
       : eitherOr
@@ -201,12 +224,14 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
     if (text === lastText) return;
     let check;
     try {
-      check = checkPuzzle(variant, intersection ? parsed : puzzle);
+      check = checkPuzzle(variant, wide ? parsed : puzzle);
     } catch {
       return;
     }
     const counted = intersection
       ? intersectionClueCount(parsed)
+      : pencilmark
+        ? pencilmarkClueCount(parsed)
       : classic16
       ? classic16ClueCount(puzzle)
       : eitherOr
@@ -229,6 +254,8 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
       puzzle: text,
       solution: intersection
         ? intersectionSolutionToString(check.solution)
+        : pencilmark
+          ? pencilmarkSolutionToString(check.solution)
         : classic16
         ? classic16PuzzleToString(check.solution)
         : eitherOr
@@ -246,6 +273,7 @@ async function search(variant, seed, tid, seedSolution, seedPuzzle) {
   });
 
   if (intersection && instance.exports.set_clue_mode) instance.exports.set_clue_mode(intersectionModeIndex(variant));
+  if (pencilmark && instance.exports.set_mark_size) instance.exports.set_mark_size(pencilmarkSize(variant));
   writeSeed(instance, seedSolution, seedPuzzle);
 
   const value = BigInt(seed);

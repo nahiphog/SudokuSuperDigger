@@ -44,6 +44,17 @@ import {
   solveIntersection,
   verifyIntersection,
 } from "./intersection.js";
+import {
+  canonicalVariant,
+  isPencilmarkVariant,
+  pencilmarkMarksComplete,
+  pencilmarkSize,
+  pencilmarkSolutionFits,
+  pencilmarkSolutionGrid,
+  pencilmarkSeedFromString,
+  solvePencilmark,
+  verifyPencilmark,
+} from "./pencilmark.js";
 
 export function startingGridLength(variant) {
   if (variant === "classic-16") return 256;
@@ -168,6 +179,13 @@ function countAndSolve(variant, puzzle) {
     if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
     return { solutions: checked.solutions, solution: solveDisjointGrids(puzzle) };
   }
+  if (isPencilmarkVariant(variant)) {
+    const size = pencilmarkSize(variant);
+    const checked = verifyPencilmark(puzzle, size);
+    if (checked.solutions === 0) return { solutions: 0, solution: null };
+    if (checked.solutions === 1) return { solutions: 1, solution: checked.solution };
+    return { solutions: checked.solutions, solution: solvePencilmark(puzzle, size) };
+  }
   if (isIntersectionVariant(variant)) {
     const mode = intersectionMode(variant);
     const checked = verifyIntersection(puzzle, mode);
@@ -182,6 +200,7 @@ function countAndSolve(variant, puzzle) {
 }
 
 export function analyzeStartingGrid(variant, raw) {
+  variant = canonicalVariant(variant);
   if (variant === "classic-16") {
     if (!String(raw || "").trim()) return null;
     let puzzle;
@@ -195,6 +214,41 @@ export function analyzeStartingGrid(variant, raw) {
         fail("This completed grid violates the selected variant's constraints.");
       }
       return { kind: "complete", puzzle, solution: puzzle, uniquePuzzle: null, note: "" };
+    }
+    const solved = countAndSolve(variant, puzzle);
+    if (!solved.solutions || !solved.solution) {
+      fail("This grid has no valid completion under the selected variant.");
+    }
+    if (solved.solutions === 1) {
+      return { kind: "unique", puzzle, solution: solved.solution, uniquePuzzle: puzzle, note: "" };
+    }
+    return {
+      kind: "multiple",
+      puzzle,
+      solution: solved.solution,
+      uniquePuzzle: null,
+      note: "Multiple completions — seeding from one valid solution",
+    };
+  }
+  if (isPencilmarkVariant(variant)) {
+    const text = String(raw || "").trim();
+    if (!text) return null;
+    const size = pencilmarkSize(variant);
+    const completed = pencilmarkSolutionGrid(text);
+    if (completed) {
+      if (!pencilmarkSolutionFits(new Uint16Array(81), completed, size)) {
+        fail("This completed grid violates the selected variant's constraints.");
+      }
+      return { kind: "complete", puzzle: completed, solution: completed, uniquePuzzle: null, note: "" };
+    }
+    let puzzle;
+    try {
+      puzzle = pencilmarkSeedFromString(text, size);
+    } catch (err) {
+      fail(err && err.message ? err.message : "Pencilmark starting grid could not be read.");
+    }
+    if (!pencilmarkMarksComplete(puzzle, size)) {
+      fail(`Each marked cell must hold exactly ${size} candidates.`);
     }
     const solved = countAndSolve(variant, puzzle);
     if (!solved.solutions || !solved.solution) {

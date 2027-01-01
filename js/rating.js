@@ -31,6 +31,9 @@ export const RATING_MODE = {
   intersection_sum: "intersection_sum",
   intersection_product: "intersection_product",
   intersection_pencilmark: "intersection_pencilmark",
+  pencilmark: "pencilmark-2",
+  "pencilmark-2": "pencilmark-2",
+  "pencilmark-3": "pencilmark-3",
 };
 
 export function ratingMode(variant) {

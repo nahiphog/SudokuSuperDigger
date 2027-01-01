@@ -30,6 +30,8 @@ const expected = [
   "dutch",
   "touchy",
   "either-or",
+  "pencilmark-2",
+  "pencilmark-3",
   "intersection_sum",
   "intersection_product",
   "intersection_pencilmark",
@@ -62,7 +64,7 @@ if (groups.join("|") !== expectedGroups.join("|")) {
 }
 
 const values = [...html.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
-if (values.length !== 31) throw new Error("expected 31 variants, got " + values.length);
+if (values.length !== 33) throw new Error("expected 33 variants, got " + values.length);
 if (new Set(values).size !== values.length) throw new Error("duplicate variant options");
 if (values.join("|") !== expected.join("|")) throw new Error("variant list mismatch: " + values.join(", "));
 
